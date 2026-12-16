@@ -216,6 +216,7 @@ internal static class ManagedServer
     private sealed class UpdateJournal
     {
         public string Staging { get; set; } = "";
+        public bool? HadInstalledManifest { get; set; }
         public List<string> Created { get; set; } = new();
         public List<string> Replaced { get; set; } = new();
         public List<string> Removed { get; set; } = new();
@@ -271,18 +272,27 @@ internal static class ManagedServer
             var newSet = new HashSet<string>(newFiles, StringComparer.OrdinalIgnoreCase);
             var previous = ReadInstalledManifest();
             var removed = previous.Where(relative => !newSet.Contains(relative)).OrderBy(relative => relative).ToList();
-            journal = new UpdateJournal { Staging = Path.GetFileName(staging) };
+            var manifestPath = LauncherConfig.ServerInstalledFilesPath;
+            var plan = new UpdateJournal
+            {
+                Staging = Path.GetFileName(staging),
+                HadInstalledManifest = File.Exists(manifestPath),
+            };
+            if (plan.HadInstalledManifest == true)
+                File.Copy(manifestPath, Path.Combine(staging, "installed-files.before.json"));
             foreach (var relative in newFiles)
             {
                 var destination = ResolveUnder(DirectoryPath, relative);
-                if (File.Exists(destination)) journal.Replaced.Add(relative); else journal.Created.Add(relative);
+                var changes = File.Exists(destination) ? plan.Replaced : plan.Created;
+                changes.Add(relative);
             }
             foreach (var relative in removed)
             {
                 var destination = ResolveUnder(DirectoryPath, relative);
-                if (File.Exists(destination)) journal.Removed.Add(relative);
+                if (File.Exists(destination)) plan.Removed.Add(relative);
             }
-            WriteJournal(journal);
+            WriteJournal(plan);
+            journal = plan;
 
             foreach (var relative in journal.Created)
             {
@@ -321,8 +331,11 @@ internal static class ManagedServer
             try
             {
                 if (journal is not null)
+                {
                     Rollback(journal);
-                TryDeleteDirectory(staging);
+                    File.Delete(LauncherConfig.ServerUpdateJournalPath);
+                    journal = null;
+                }
             }
             catch (Exception rollbackError)
             {
@@ -398,11 +411,23 @@ internal static class ManagedServer
                 continue;
             var destination = ResolveUnder(DirectoryPath, relative);
             if (File.Exists(destination))
+            {
+                EnsureOrdinaryPath(destination);
                 File.Delete(destination);
+            }
         }
         var manifest = LauncherConfig.ServerInstalledFilesPath;
-        if (File.Exists(manifest))
+        if (journal.HadInstalledManifest == true)
+        {
+            var temporary = manifest + ".tmp";
+            File.Copy(Path.Combine(staging, "installed-files.before.json"), temporary, overwrite: true);
+            File.Move(temporary, manifest, overwrite: true);
+        }
+        else
+        {
+            // Older journals have no manifest backup to restore.
             File.Delete(manifest);
+        }
     }
 
     private static HashSet<string> ReadInstalledManifest()
