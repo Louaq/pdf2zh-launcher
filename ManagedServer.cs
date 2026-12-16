@@ -83,9 +83,8 @@ internal static class ManagedServer
         var tag = release.RootElement.GetProperty("tag_name").GetString() ?? "";
         if (!Regex.IsMatch(tag, @"^v?\d+\.\d+\.\d+$") || !Version.TryParse(tag.TrimStart('v'), out var latest))
             throw new InvalidDataException("无法识别上游正式版本号。");
-        if (latest < installed)
-            return $"内置 Server {installed} 已是较新版本，无需同步。";
-        var repair = latest == installed;
+        if (latest <= installed)
+            return $"内置 Server {installed} 已是最新版本，无需更新。";
 
         var asset = release.RootElement.GetProperty("assets").EnumerateArray()
             .FirstOrDefault(item => item.GetProperty("name").GetString() == "server.zip");
@@ -93,7 +92,7 @@ internal static class ManagedServer
             throw new InvalidDataException($"上游版本 {latest} 未发布 server.zip。");
         var digest = asset.TryGetProperty("digest", out var value) ? value.GetString() : null;
 
-        progress(repair ? $"正在下载 Server {installed} 的程序文件以校验并修复…" : $"正在下载 Server {latest}…");
+        progress($"正在下载 Server {latest}…");
         byte[] bytes;
         try
         {
@@ -114,9 +113,7 @@ internal static class ManagedServer
         progress($"正在同步 Server {latest} 的程序文件…");
         using var archive = new MemoryStream(bytes, writable: false);
         ApplyArchive(archive, latest);
-        return repair
-            ? $"内置 Server {installed} 的程序文件已重新同步。"
-            : $"内置 Server 已从 {installed} 更新到 {latest}。";
+        return $"内置 Server 已从 {installed} 更新到 {latest}。";
     }
 
     private static async Task<byte[]> DownloadBytesAsync(string url, Action<long, long>? downloadProgress)
