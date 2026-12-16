@@ -13,7 +13,7 @@ internal static class LauncherUpdates
     internal static readonly Uri ReleasesPage = LauncherConfig.ReleasesPage;
 
     internal sealed record Candidate(SemanticVersion Version, string Name, Uri Url, long Size, string Sha256);
-    internal sealed record LatestRelease(SemanticVersion Version, string Tag, Uri Page, Candidate? Installer);
+    internal sealed record LatestRelease(SemanticVersion Version, Uri Page, Candidate? Installer);
     internal sealed record Downloaded(Candidate Release, string Path);
 
     internal static SemanticVersion? InstalledVersion() => ReadVersionMarker("launcher-installed-version.txt");
@@ -40,7 +40,7 @@ internal static class LauncherUpdates
         var page = new Uri($"https://github.com/{Repository}/releases/tag/{tag}");
         var name = $"Pdf2zh-Launcher-{tag}-win-x64-setup.exe";
         if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
-            return new LatestRelease(latest, tag, page, null);
+            return new LatestRelease(latest, page, null);
         foreach (var item in assets.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object ||
@@ -54,11 +54,11 @@ internal static class LauncherUpdates
                 !Regex.IsMatch(digest, @"^sha256:[0-9a-fA-F]{64}$"))
                 throw new InvalidDataException($"版本 {latest} 的安装程序缺少有效的 SHA-256 校验值。");
 
-            return new LatestRelease(latest, tag, page, new Candidate(latest, name, new Uri(
+            return new LatestRelease(latest, page, new Candidate(latest, name, new Uri(
                 $"https://github.com/{Repository}/releases/download/{tag}/{name}"), size, digest[7..]));
         }
 
-        return new LatestRelease(latest, tag, page, null);
+        return new LatestRelease(latest, page, null);
     }
 
     internal static async Task<Downloaded> DownloadAsync(

@@ -172,8 +172,7 @@ public partial class MainWindow : Window
         finally
         {
             LoadPortSettings();
-            ApplyState(UiState.Ready);
-            ResumeLauncherUpdate();
+            ReturnToReady();
         }
     }
 
@@ -260,8 +259,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            ApplyState(UiState.Ready);
-            ResumeLauncherUpdate();
+            ReturnToReady();
         }
     }
 
@@ -269,6 +267,12 @@ public partial class MainWindow : Window
     {
         state = next;
         UpdateUi();
+    }
+
+    private void ReturnToReady()
+    {
+        ApplyState(UiState.Ready);
+        ResumeLauncherUpdate();
     }
 
     private void UpdateUi()
@@ -345,8 +349,7 @@ public partial class MainWindow : Window
         if (ReferenceEquals(Session, target) && state == UiState.Starting)
         {
             sessions.Release(target);
-            ApplyState(UiState.Ready);
-            ResumeLauncherUpdate();
+            ReturnToReady();
         }
     }
 
@@ -383,8 +386,7 @@ public partial class MainWindow : Window
         if (!current.IsManaged)
         {
             sessions.Release(current);
-            ApplyState(UiState.Ready);
-            ResumeLauncherUpdate();
+            ReturnToReady();
             StatusText.Text = "Server 已断开。点击「启动 Server」重新连接。";
         }
         else
@@ -400,13 +402,12 @@ public partial class MainWindow : Window
             return;
         if (Session is not { } current)
             return;
-        preparation.MarkFailed(!preparation.IsCompleted("server"));
+        preparation.MarkFailed(!preparation.ServerStarted);
         AppendLog($"Server 已退出（退出码 {exitCode}）。");
         sessions.Release(current);
         if (state is UiState.Running or UiState.Starting)
         {
-            ApplyState(UiState.Ready);
-            ResumeLauncherUpdate();
+            ReturnToReady();
         }
         StatusText.Text = $"Server 已退出（退出码 {exitCode}）。可查看日志后重试。";
     }
@@ -434,8 +435,7 @@ public partial class MainWindow : Window
             var stopped = await target.StopAsync();
             sessions.Release(target);
             StatusText.Text = stopped ? "Server 已停止。" : "已断开 Server 连接。";
-            ApplyState(UiState.Ready);
-            ResumeLauncherUpdate();
+            ReturnToReady();
             return true;
         }
         catch (Exception ex)
@@ -448,8 +448,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                ApplyState(UiState.Ready);
-                ResumeLauncherUpdate();
+                ReturnToReady();
             }
             return false;
         }
@@ -515,12 +514,7 @@ public partial class MainWindow : Window
         launcherLog.Write(line);
     }
 
-    private void LogError(string context, Exception exception)
-    {
-        var message = $"{context}：{exception}";
-        pendingLogLines.Add(message);
-        launcherLog.Write(message);
-    }
+    private void LogError(string context, Exception exception) => AppendLog($"{context}：{exception}");
 
     private void FlushLogBuffer()
     {
@@ -586,7 +580,7 @@ public partial class MainWindow : Window
 
     private void HandleStageEvent(string stage, string status)
     {
-        if (!StartupPreparation.TryGetLabel(stage, out var label) || !preparation.ApplyStage(stage, status))
+        if (!preparation.TryApplyStage(stage, status, out var label))
             return;
         var stateText = status switch
         {
