@@ -17,7 +17,7 @@ internal sealed class LauncherUpdateCoordinator
     }
 
     internal async Task<bool> RunAsync(Func<bool> canInstall, Action refreshUi, Action<Uri> showRelease,
-        Action<string> showProgress, Action<string, long, long> showDownloadProgress, Action<string> log,
+        Action<string> log, Action<string, long, long> logDownloadProgress,
         CancellationToken cancellation)
     {
         if (IsBusy || cancellation.IsCancellationRequested)
@@ -30,7 +30,7 @@ internal sealed class LauncherUpdateCoordinator
             var installer = pending;
             if (installer is null)
             {
-                showProgress("正在检查 GitHub 上的启动器版本…");
+                log("正在检查 GitHub 上的启动器版本…");
                 var release = await LauncherUpdates.FindLatestAsync(cancellation);
                 cancellation.ThrowIfCancellationRequested();
                 showRelease(release.Page);
@@ -51,18 +51,21 @@ internal sealed class LauncherUpdateCoordinator
                 }
 
                 var label = $"正在下载启动器 v{release.Version}";
-                showProgress(label + "…");
+                log(label + "…");
                 installer = await LauncherUpdates.DownloadAsync(candidate, cancellation,
-                    (received, total) => showDownloadProgress(label, received, total));
+                    (received, total) => logDownloadProgress(label, received, total));
                 pending = installer;
                 cancellation.ThrowIfCancellationRequested();
-                log($"v{release.Version} 已下载并校验，将在内置 Server 停止后安装。");
+                log($"v{release.Version} 已下载并校验。");
             }
 
             if (!canInstall() ||
                 await ServerDiscovery.DiscoverAsync(ManagedServer.DirectoryPath, cancellation, bundledOnly: true) is not null ||
                 !canInstall())
+            {
+                log($"v{installer.Release.Version} 等待安装。请停止内置 Server，或等待当前操作结束。");
                 return false;
+            }
 
             cancellation.ThrowIfCancellationRequested();
             LauncherUpdates.ScheduleInstall(installer);

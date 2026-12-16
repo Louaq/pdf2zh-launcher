@@ -38,6 +38,7 @@ public partial class MainWindow : Window
         if (File.Exists(iconPath))
             AppWindow.SetIcon(iconPath);
         sessions = new ServerSessionController(action => DispatcherQueue.TryEnqueue(() => action()), launcherLog.Write);
+        InitializeMonitor();
         LauncherNavigation.SelectionChanged += OnNavigationSelectionChanged;
         LauncherNavigation.SelectedItem = HomeNavigationItem;
         tray = new LauncherTray(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath,
@@ -80,36 +81,6 @@ public partial class MainWindow : Window
             height));
     }
 
-    private void ShowUpdateProgress(string text)
-    {
-        UpdateProgressPanel.Visibility = Visibility.Visible;
-        UpdateProgressText.Text = text;
-        UpdateProgressBar.IsIndeterminate = true;
-        UpdateProgressBar.Value = 0;
-    }
-
-    private void ShowUpdateDownloadProgress(string label, long received, long total)
-    {
-        UpdateProgressPanel.Visibility = Visibility.Visible;
-        UpdateProgressText.Text = FormatDownloadStatus(label, received, total);
-        if (total > 0)
-        {
-            UpdateProgressBar.IsIndeterminate = false;
-            UpdateProgressBar.Value = Math.Clamp(received * 100.0 / total, 0, 100);
-        }
-        else
-        {
-            UpdateProgressBar.IsIndeterminate = true;
-        }
-    }
-
-    private void HideUpdateProgress()
-    {
-        UpdateProgressPanel.Visibility = Visibility.Collapsed;
-        UpdateProgressBar.IsIndeterminate = false;
-        UpdateProgressBar.Value = 0;
-    }
-
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         Root.Loaded -= OnLoaded;
@@ -149,16 +120,16 @@ public partial class MainWindow : Window
     {
         if (state == UiState.Updating || savingPort)
             return;
+        var reportDownload = CreateDownloadProgressLogger(message => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!closed)
+                LogLauncherUpdate(message);
+        }));
         try
         {
             if (await launcherUpdates.RunAsync(CanInstallLauncherUpdate, RefreshLauncherUpdateUi,
-                    page => LauncherReleaseLink.NavigateUri = page, ShowUpdateProgress,
-                    (label, received, total) => DispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (!closed && launcherUpdates.IsBusy)
-                            ShowUpdateDownloadProgress(label, received, total);
-                    }),
-                    LogLauncherUpdate, launcherLifetime.Token))
+                    page => LauncherReleaseLink.NavigateUri = page, LogLauncherUpdate, reportDownload,
+                    launcherLifetime.Token))
             {
                 closeAfterStop = true;
                 Close();
@@ -169,17 +140,14 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            LogError("启动器更新", ex);
+            LogError("启动器更新失败", ex);
         }
     }
 
     private void RefreshLauncherUpdateUi()
     {
-        if (closed)
-            return;
-        if (!launcherUpdates.IsBusy)
-            HideUpdateProgress();
-        UpdateUi();
+        if (!closed)
+            UpdateUi();
     }
 
     private async Task PrepareServerAsync()
@@ -238,6 +206,20 @@ public partial class MainWindow : Window
         return $"{label} {percent}%（{FormatBytes(received)} / {FormatBytes(total)}）";
     }
 
+    private static Action<string, long, long> CreateDownloadProgressLogger(Action<string> report)
+    {
+        const long UnknownLengthLogStep = 2 * 1024 * 1024;
+        long lastLoggedBytes = 0;
+        return (label, received, total) =>
+        {
+            var step = total > 0 ? Math.Max(1, total / 10) : UnknownLengthLogStep;
+            if (received <= lastLoggedBytes || (received - lastLoggedBytes < step && received != total))
+                return;
+            lastLoggedBytes = received;
+            report(FormatDownloadStatus(label, received, total));
+        };
+    }
+
     private static string FormatBytes(long bytes)
     {
         const double Kilobyte = 1024;
@@ -257,51 +239,27 @@ public partial class MainWindow : Window
 
     private async void OnUpdateServer(object sender, RoutedEventArgs e)
     {
-        try
-        {
-            await UpdateServerAsync();
-        }
-        catch (Exception ex)
-        {
-            LogError("同步 Server 上游失败", ex);
-            StatusText.Text = "同步上游更新失败，可查看日志后重试。";
-        }
-    }
-
-    private async Task UpdateServerAsync()
-    {
         if (state != UiState.Ready || !serverInstalled || Session is not null || launcherUpdates.IsBusy || savingPort)
             return;
         ApplyState(UiState.Updating);
-        StatusText.Text = "正在同步 Server 上游…";
-        ShowUpdateProgress("正在检查本机 Server…");
+        AppendLog("同步 Server 上游：正在检查本机 Server…");
+
+        void Report(string message) => DispatcherQueue.TryEnqueue(() => AppendLog(message));
+        var reportDownload = CreateDownloadProgressLogger(Report);
+
         try
         {
-            if (await ServerDiscovery.DiscoverAsync(ManagedServer.DirectoryPath, CancellationToken.None) is not null)
-            {
-                StatusText.Text = "请先停止正在运行的 PDF2zh Server，再同步更新。";
-                return;
-            }
-
-            const string downloadLabel = "正在下载 Server 更新";
-            var result = await Task.Run(() => ManagedServer.UpdateAsync(
-                message => DispatcherQueue.TryEnqueue(() => ShowUpdateProgress(message)),
-                (received, total) =>
-                {
-                    DispatcherQueue.TryEnqueue(() => ShowUpdateDownloadProgress(downloadLabel, received, total));
-                }));
+            var result = await Task.Run(() => ManagedServer.UpdateAsync(Report,
+                (received, total) => reportDownload("正在下载 Server 更新", received, total)));
             AppendLog(result);
-            StatusText.Text = result;
             ShowInstalledVersion();
         }
         catch (Exception ex)
         {
             LogError("同步 Server 上游失败", ex);
-            StatusText.Text = "同步上游更新失败，可查看日志后重试。";
         }
         finally
         {
-            HideUpdateProgress();
             ApplyState(UiState.Ready);
             ResumeLauncherUpdate();
         }
@@ -315,7 +273,7 @@ public partial class MainWindow : Window
 
     private void UpdateUi()
     {
-        var busy = state is UiState.Preparing or UiState.Starting or UiState.Stopping or UiState.Updating;
+        var busy = state is UiState.Preparing or UiState.Starting or UiState.Stopping;
         StatusProgress.IsActive = busy;
         StatusProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         LauncherUpdateButton.IsEnabled = !launcherUpdates.IsBusy && state != UiState.Updating &&

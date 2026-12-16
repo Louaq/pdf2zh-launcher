@@ -1,143 +1,142 @@
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.Web.WebView2.Core;
 
 namespace Pdf2zh.Launcher;
 
 public partial class MainWindow
 {
-    private WebView2? monitorBrowser;
+    private readonly ObservableCollection<TranslationMonitorEntry> monitorTasks = new();
+    private readonly ObservableCollection<TranslationMonitorEntry> monitorHistory = new();
+    private DispatcherQueueTimer? monitorTimer;
+    private CancellationTokenSource? monitorRequest;
     private Uri? monitorAddress;
+
+    private void InitializeMonitor()
+    {
+        MonitorTasksList.ItemsSource = monitorTasks;
+        MonitorHistoryList.ItemsSource = monitorHistory;
+        MonitorTabs.SelectionChanged += OnMonitorTabChanged;
+    }
 
     private void UpdateMonitor()
     {
         var address = sessions.Endpoint?.Address;
-        OpenMonitorBrowserButton.IsEnabled = address is not null;
-        if (monitorAddress is not null && monitorAddress != address)
+        var changed = monitorAddress != address;
+        if (changed)
+        {
             CloseMonitor();
-        if (MonitorView.Visibility != Visibility.Visible)
-            return;
+            monitorAddress = address;
+            monitorTasks.Clear();
+            monitorHistory.Clear();
+            MonitorTasksEmpty.Visibility = Visibility.Collapsed;
+            MonitorHistoryEmpty.Visibility = Visibility.Collapsed;
+        }
 
-        if (address is null)
-            ShowMonitorStatus("连接 Server 后会自动显示翻译监控。");
-        else if (monitorAddress is null)
-            _ = LoadMonitorAsync(address);
+        MonitorTabs.Visibility = address is null ? Visibility.Collapsed : Visibility.Visible;
+        RefreshMonitorButton.IsEnabled = address is not null && monitorRequest is null;
+        if (MonitorView.Visibility != Visibility.Visible || address is null)
+        {
+            CloseMonitor();
+            if (address is null)
+                MonitorStatusText.Text = "请先在主页启动或连接 Server。";
+            return;
+        }
+
+        if (monitorTimer is null)
+        {
+            monitorTimer = DispatcherQueue.CreateTimer();
+            monitorTimer.Tick += (_, _) => _ = RefreshMonitorAsync();
+        }
+        if (!monitorTimer.IsRunning)
+        {
+            monitorTimer.Interval = MonitorRefreshInterval();
+            monitorTimer.Start();
+            _ = RefreshMonitorAsync();
+        }
     }
 
-    private async Task LoadMonitorAsync(Uri address)
+    private TimeSpan MonitorRefreshInterval() => TimeSpan.FromSeconds(MonitorTabs.SelectedIndex == 1 ? 10 : 3);
+
+    private void OnMonitorTabChanged(object sender, SelectionChangedEventArgs e)
     {
-        monitorAddress = address;
-        ShowMonitorStatus("正在加载翻译监控…");
-        WebView2? view = null;
+        CancelMonitorRequest();
+        if (monitorTimer?.IsRunning == true)
+            monitorTimer.Interval = MonitorRefreshInterval();
+        _ = RefreshMonitorAsync();
+    }
+
+    private async Task RefreshMonitorAsync()
+    {
+        if (closed || MonitorView.Visibility != Visibility.Visible || monitorAddress is not { } address ||
+            monitorRequest is not null)
+            return;
+
+        var history = MonitorTabs.SelectedIndex == 1;
+        var entries = history ? monitorHistory : monitorTasks;
+        var empty = history ? MonitorHistoryEmpty : MonitorTasksEmpty;
+        var label = history ? "翻译历史" : "翻译任务";
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(launcherLifetime.Token);
+        monitorRequest = request;
+        RefreshMonitorButton.IsEnabled = false;
+        if (entries.Count == 0 && empty.Visibility != Visibility.Visible)
+            MonitorStatusText.Text = $"正在读取{label}…";
         try
         {
-            view = new WebView2
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = VerticalAlignment.Stretch,
-            };
-            monitorBrowser = view;
-            MonitorWebHost.Children.Add(view);
-            await view.EnsureCoreWebView2Async();
-            if (closed || !ReferenceEquals(monitorBrowser, view))
+            var snapshot = await TranslationMonitor.ReadAsync(address, history, request.Token);
+            if (!ReferenceEquals(monitorRequest, request))
                 return;
 
-            var browser = view.CoreWebView2;
-            browser.Settings.AreHostObjectsAllowed = false;
-            browser.Settings.IsWebMessageEnabled = false;
-            browser.NavigationStarting += (_, args) =>
+            for (var index = 0; index < snapshot.Count; index++)
             {
-                var target = GetWebAddress(args.Uri);
-                if (target is not null &&
-                    address.Scheme == target.Scheme && address.Host == target.Host && address.Port == target.Port)
-                    return;
+                if (index == entries.Count)
+                    entries.Add(snapshot[index]);
+                else if (entries[index] != snapshot[index])
+                    entries[index] = snapshot[index];
+            }
+            while (entries.Count > snapshot.Count)
+                entries.RemoveAt(entries.Count - 1);
 
-                args.Cancel = true;
-                if (args.IsUserInitiated && target is not null)
-                    OpenMonitorLink(target);
-            };
-            browser.NewWindowRequested += (_, args) =>
-            {
-                args.Handled = true;
-                if (args.IsUserInitiated && GetWebAddress(args.Uri) is { } target)
-                    OpenMonitorLink(target);
-            };
-            browser.NavigationCompleted += (_, args) =>
-            {
-                if (!ReferenceEquals(monitorBrowser, view) || args.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled)
-                    return;
-                if (args.IsSuccess)
-                    MonitorStatusPanel.Visibility = Visibility.Collapsed;
-                else
-                    ShowMonitorStatus("翻译监控加载失败。可重试加载或在浏览器中打开。", canRetry: true);
-            };
-            browser.Navigate(new Uri(address, "#tasks").AbsoluteUri);
+            empty.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            MonitorStatusText.Text = history ? $"{entries.Count} 条历史记录" : $"{entries.Count} 项任务";
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
-            if (!closed && monitorAddress == address && ReferenceEquals(monitorBrowser, view))
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException or
+                                   InvalidDataException or JsonException)
+        {
+            if (ReferenceEquals(monitorRequest, request))
+                MonitorStatusText.Text = entries.Count == 0 && empty.Visibility != Visibility.Visible
+                    ? $"暂时无法读取{label}，可点击刷新重试。"
+                    : $"暂时无法刷新{label}，下方显示上次读取的内容。";
+        }
+        finally
+        {
+            if (ReferenceEquals(monitorRequest, request))
             {
-                LogError("加载内置翻译监控失败", ex);
-                ShowMonitorStatus("无法加载内置监控。可重试加载或在浏览器中打开。", canRetry: true);
+                monitorRequest = null;
+                RefreshMonitorButton.IsEnabled = !closed && monitorAddress is not null;
             }
         }
     }
 
-    private static Uri? GetWebAddress(string text) =>
-        Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? uri : null;
-
-    private void ShowMonitorStatus(string message, bool canRetry = false)
-    {
-        MonitorStatusText.Text = message;
-        MonitorStatusPanel.Visibility = Visibility.Visible;
-        RetryMonitorButton.Visibility = canRetry ? Visibility.Visible : Visibility.Collapsed;
-    }
-
     private void CloseMonitor()
     {
-        var view = monitorBrowser;
-        monitorBrowser = null;
-        monitorAddress = null;
-        if (view is null)
-            return;
-        try
-        {
-            view.Close();
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException)
-        {
-            LogError("关闭内置翻译监控失败", ex);
-        }
-        finally
-        {
-            MonitorWebHost.Children.Remove(view);
-        }
+        monitorTimer?.Stop();
+        CancelMonitorRequest();
     }
 
-    private void OnRetryMonitor(object sender, RoutedEventArgs e)
+    private void CancelMonitorRequest()
     {
-        CloseMonitor();
-        UpdateMonitor();
+        var request = monitorRequest;
+        monitorRequest = null;
+        request?.Cancel();
     }
 
-    private void OnOpenMonitorInBrowser(object sender, RoutedEventArgs e)
-    {
-        if (sessions.Endpoint is { } endpoint)
-            OpenMonitorLink(new Uri(endpoint.Address, "#tasks"));
-    }
-
-    private void OpenMonitorLink(Uri target)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo(target.AbsoluteUri) { UseShellExecute = true })?.Dispose();
-        }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
-        {
-            LogError("打开翻译监控链接失败", ex);
-        }
-    }
+    private async void OnRefreshMonitor(object sender, RoutedEventArgs e) => await RefreshMonitorAsync();
 }

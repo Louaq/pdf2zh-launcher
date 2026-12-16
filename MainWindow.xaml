@@ -1,6 +1,7 @@
 <Window x:Class="Pdf2zh.Launcher.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:Pdf2zh.Launcher"
         Title="PDF2zh Server">
     <Grid x:Name="Root" Loaded="OnLoaded">
         <NavigationView x:Name="LauncherNavigation" PaneDisplayMode="Auto"
@@ -56,13 +57,6 @@
                                 </StackPanel>
                                 <TextBlock x:Name="StatusText" Text="等待启动" FontSize="14"
                                            TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-                                <StackPanel x:Name="UpdateProgressPanel" Spacing="6" Visibility="Collapsed">
-                                    <TextBlock x:Name="UpdateProgressText" FontSize="13"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                               TextWrapping="Wrap" />
-                                    <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100"
-                                                 HorizontalAlignment="Stretch" />
-                                </StackPanel>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button x:Name="RetryPrepareButton" Content="重试准备" Click="OnRetryPrepare" Visibility="Collapsed" />
@@ -93,6 +87,11 @@
                 </Grid>
 
                 <Grid x:Name="MonitorView" Visibility="Collapsed" Padding="20,14" RowSpacing="10">
+                    <Grid.Resources>
+                        <Style x:Key="MonitorRowStyle" TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        </Style>
+                    </Grid.Resources>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -104,16 +103,74 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="翻译监控" FontSize="26" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <Button x:Name="OpenMonitorBrowserButton" Grid.Column="1" Content="在浏览器中打开"
-                                IsEnabled="False" Click="OnOpenMonitorInBrowser" />
+                        <Button x:Name="RefreshMonitorButton" Grid.Column="1" Content="刷新"
+                                IsEnabled="False" Click="OnRefreshMonitor" />
                     </Grid>
-                    <StackPanel x:Name="MonitorStatusPanel" Grid.Row="1" Spacing="8">
-                        <TextBlock x:Name="MonitorStatusText" Text="连接 Server 后会自动显示翻译监控。"
-                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <Button x:Name="RetryMonitorButton" Content="重试加载" Visibility="Collapsed" Click="OnRetryMonitor" />
-                    </StackPanel>
-                    <Grid x:Name="MonitorWebHost" Grid.Row="2" />
+                    <TextBlock x:Name="MonitorStatusText" Grid.Row="1" Text="请先在主页启动或连接 Server。"
+                               TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                    <Pivot x:Name="MonitorTabs" Grid.Row="2" Visibility="Collapsed">
+                        <PivotItem Header="翻译任务" Margin="0,10,0,0">
+                            <Grid>
+                                <ListView x:Name="MonitorTasksList" SelectionMode="None" IsItemClickEnabled="False"
+                                          ItemContainerStyle="{StaticResource MonitorRowStyle}"
+                                          AutomationProperties.Name="翻译任务">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate x:DataType="local:TranslationMonitorEntry">
+                                            <Grid Padding="0,8" ColumnSpacing="16" RowSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <TextBlock Text="{x:Bind FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Grid.Column="1" Text="{x:Bind Status}" />
+                                                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{x:Bind Detail}" TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <ProgressBar Grid.Row="2" Value="{x:Bind Progress}" Maximum="100"
+                                                             VerticalAlignment="Center" />
+                                                <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ProgressLabel}"
+                                                           HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                                <TextBlock x:Name="MonitorTasksEmpty" Text="暂无翻译任务。" Visibility="Collapsed"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </PivotItem>
+                        <PivotItem Header="翻译历史" Margin="0,10,0,0">
+                            <Grid>
+                                <ListView x:Name="MonitorHistoryList" SelectionMode="None" IsItemClickEnabled="False"
+                                          ItemContainerStyle="{StaticResource MonitorRowStyle}"
+                                          AutomationProperties.Name="翻译历史">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate x:DataType="local:TranslationMonitorEntry">
+                                            <Grid Padding="0,8" ColumnSpacing="16">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Spacing="4">
+                                                    <TextBlock Text="{x:Bind FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{x:Bind Detail}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="{x:Bind Status}" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                                <TextBlock x:Name="MonitorHistoryEmpty" Text="暂无翻译记录。" Visibility="Collapsed"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </PivotItem>
+                    </Pivot>
                 </Grid>
 
                 <ScrollViewer x:Name="ConnectionView" Visibility="Collapsed" HorizontalScrollMode="Disabled"
