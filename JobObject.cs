@@ -38,6 +38,9 @@ internal sealed class JobObject : IDisposable
         return AssignProcessToJobObject(handle, process.Handle);
     }
 
+    internal bool Contains(Process process) => handle != IntPtr.Zero &&
+        IsProcessInJob(process.Handle, handle, out var belongs) && belongs;
+
     public void Dispose()
     {
         if (handle == IntPtr.Zero)
@@ -88,6 +91,8 @@ internal sealed class JobObject : IDisposable
     private static extern bool SetInformationJobObject(IntPtr job, int infoClass, IntPtr info, uint length);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool IsProcessInJob(IntPtr process, IntPtr job, [MarshalAs(UnmanagedType.Bool)] out bool result);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr handle);
 }

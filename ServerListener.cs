@@ -14,6 +14,61 @@ internal static class ServerListener
     private const int TcpRowSize = 24;
     private const uint Loopback = 0x0100007F;
 
+    internal readonly record struct Identity(int ProcessId, DateTime StartedUtc);
+
+    internal static bool IsPortListening(int port) => ListeningProcessId(port) is not null;
+
+    internal static Identity? Identify(int port, ManagedServerProcess? owner = null)
+    {
+        try
+        {
+            if (ListeningProcessId(port) is not { } pid)
+                return null;
+            using var process = Process.GetProcessById(pid);
+            var identity = new Identity(pid, process.StartTime.ToUniversalTime());
+            return (owner is null || owner.Owns(process)) && ListeningProcessId(port) == pid
+                ? identity
+                : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    internal static Process? Open(int port, Identity identity, bool requireDiscoveryRecord)
+    {
+        if (Identify(port) != identity)
+            return null;
+        if (requireDiscoveryRecord)
+            VerifyPublishedListener(port, identity);
+
+        Process? process = null;
+        try
+        {
+            process = Process.GetProcessById(identity.ProcessId);
+            // Keep the handle open so that any later kill targets this process, even if the PID is reused.
+            _ = process.SafeHandle;
+            if (process.StartTime.ToUniversalTime() != identity.StartedUtc || ListeningProcessId(port) != process.Id ||
+                process.HasExited || requireDiscoveryRecord &&
+                !process.ProcessName.Equals("python", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            var listener = process;
+            process = null;
+            return listener;
+        }
+        catch (Exception ex) when ((ex is ArgumentException or InvalidOperationException or Win32Exception) &&
+                                   Identify(port) != identity)
+        {
+            return null;
+        }
+        finally
+        {
+            process?.Dispose();
+        }
+    }
+
     internal static string DiscoveryPath
     {
         get
@@ -28,12 +83,8 @@ internal static class ServerListener
         }
     }
 
-    internal static Process? Open(int port)
+    private static void VerifyPublishedListener(int port, Identity identity)
     {
-        var listenerPid = ListeningProcessId(port);
-        if (listenerPid is null)
-            return null;
-
         JsonDocument document;
         try
         {
@@ -51,26 +102,11 @@ internal static class ServerListener
                 !discovery.TryGetProperty("port", out var portElement) || !portElement.TryGetInt32(out var publishedPort) ||
                 publishedPort != port ||
                 !discovery.TryGetProperty("pid", out var pidElement) || !pidElement.TryGetInt32(out var publishedPid) ||
-                publishedPid != listenerPid ||
+                publishedPid != identity.ProcessId ||
                 !discovery.TryGetProperty("updatedAt", out var updatedElement) ||
-                !updatedElement.TryGetDateTimeOffset(out var published))
+                !updatedElement.TryGetDateTimeOffset(out var published) ||
+                identity.StartedUtc >= published.UtcDateTime.AddSeconds(1))
                 throw new InvalidOperationException("监听端口与 Server 发现记录不一致，无法确认要停止的进程。");
-
-            var process = Process.GetProcessById(listenerPid.Value);
-            try
-            {
-                if (!process.ProcessName.Equals("python", StringComparison.OrdinalIgnoreCase) ||
-                    process.StartTime.ToUniversalTime() >= published.UtcDateTime.AddSeconds(1) ||
-                    ListeningProcessId(port) != process.Id)
-                    throw new InvalidOperationException("监听进程已变化，请刷新连接后重试。");
-
-                return process;
-            }
-            catch
-            {
-                process.Dispose();
-                throw;
-            }
         }
     }
 

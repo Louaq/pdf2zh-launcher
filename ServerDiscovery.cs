@@ -8,7 +8,36 @@ internal static class ServerDiscovery
 {
     private static readonly HttpClient Http = LauncherHttp.Discovery;
 
-    internal static async Task<ServerEndpoint?> DiscoverAsync(string directory, CancellationToken cancellation)
+    internal readonly record struct Connection(ServerEndpoint Endpoint, ServerListener.Identity Listener);
+
+    internal static async Task<Connection?> ConnectAsync(string directory, ManagedServerProcess? owner,
+        CancellationToken cancellation)
+    {
+        var probes = CandidatePorts(directory).Select(async port =>
+        {
+            if (ServerListener.Identify(port, owner) is not { } listener)
+                return (Connection?)null;
+            var endpoint = await ProbeAsync(port, cancellation).ConfigureAwait(false);
+            return endpoint is { } found && ServerListener.Identify(port) == listener
+                ? new Connection(found, listener)
+                : (Connection?)null;
+        });
+        var results = await Task.WhenAll(probes).ConfigureAwait(false);
+        cancellation.ThrowIfCancellationRequested();
+        return results.FirstOrDefault(connection => connection.HasValue);
+    }
+
+    internal static async Task<ServerEndpoint?> RefreshAsync(Connection connection, CancellationToken cancellation)
+    {
+        var port = connection.Endpoint.Address.Port;
+        if (ServerListener.Identify(port) != connection.Listener)
+            return null;
+        var endpoint = await ProbeAsync(port, cancellation).ConfigureAwait(false);
+        return ServerListener.Identify(port) == connection.Listener ? endpoint : null;
+    }
+
+    internal static async Task<ServerEndpoint?> DiscoverAsync(string directory, CancellationToken cancellation,
+        bool bundledOnly = false)
     {
         var ports = CandidatePorts(directory);
         var probes = ports.Select(port => ProbeAsync(port, cancellation)).ToArray();
@@ -16,7 +45,7 @@ internal static class ServerDiscovery
         cancellation.ThrowIfCancellationRequested();
         foreach (var result in results)
         {
-            if (result is not null)
+            if (result is { } found && (!bundledOnly || found.IsBundled))
                 return result;
         }
         return null;
@@ -50,11 +79,10 @@ internal static class ServerDiscovery
     {
         try
         {
-            if (int.TryParse(File.ReadAllText(Path.Combine(directory, "launcher-port.txt")), out var port) &&
-                port is >= 1 and <= 65535)
+            if (ServerPortSettings.Read(directory) is { } port)
                 return new[] { port };
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             // The command-line launcher reports override errors when starting.
         }
@@ -69,7 +97,7 @@ internal static class ServerDiscovery
                 value is >= 1 and <= 65535)
                 ports.Add(value);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
             // Discovery may be absent or replaced while the server is starting.
         }

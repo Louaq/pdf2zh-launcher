@@ -11,7 +11,7 @@ internal static class LauncherHttp
         useProxy: true, allowAutoRedirect: true);
 
     internal static HttpClient Api { get; } = Create(TimeSpan.FromSeconds(10), 1024 * 1024,
-        useProxy: true, allowAutoRedirect: true);
+        useProxy: false, allowAutoRedirect: false);
 
     internal static HttpClient Download { get; } = Create(Timeout.InfiniteTimeSpan, 1024 * 1024,
         useProxy: true, allowAutoRedirect: true);
