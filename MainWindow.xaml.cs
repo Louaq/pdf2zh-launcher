@@ -46,6 +46,9 @@ public partial class MainWindow : Window
             AppWindow.SetIcon(iconPath);
         tray = new LauncherTray(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath,
             action => DispatcherQueue.TryEnqueue(() => HandleTrayCommand(action)), TrayActionEnabled);
+        StatusText.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => UpdateTrayTooltip());
+        AddressText.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => UpdateTrayTooltip());
+        UpdateTrayTooltip();
         CenterOnPrimaryDisplay();
         AppWindow.Closing += OnClosing;
         Closed += (_, _) =>
@@ -59,6 +62,16 @@ public partial class MainWindow : Window
             session = null;
             launcherLog.Dispose();
         };
+    }
+
+    private void UpdateTrayTooltip()
+    {
+        var status = StatusText.Text?.Trim() ?? "";
+        var address = AddressText.Text?.Trim() ?? "";
+        var tip = string.IsNullOrEmpty(status) ? "PDF2zh Launcher" : $"PDF2zh Launcher · {status}";
+        if (!string.IsNullOrEmpty(address) && tip.Length + address.Length + 3 <= 127)
+            tip += $" · {address}";
+        tray?.SetTooltip(tip);
     }
 
     private void CenterOnPrimaryDisplay()

@@ -22,6 +22,7 @@ internal sealed class LauncherTray : IDisposable
     private const uint NotifySelect = 0x0400;
     private const uint NotifyKeySelect = 0x0401;
     private const uint NotifyAdd = 0;
+    private const uint NotifyModify = 1;
     private const uint NotifyDelete = 2;
     private const uint NotifySetVersion = 4;
     private const uint NotifyMessageIconTip = 0x07;
@@ -41,6 +42,7 @@ internal sealed class LauncherTray : IDisposable
     private readonly Func<Action, bool> isEnabled;
     private IntPtr icon;
     private bool ownsIcon;
+    private string currentTip = "PDF2zh Launcher";
     private bool hooked;
 
     internal bool Available { get; private set; }
@@ -77,7 +79,7 @@ internal sealed class LauncherTray : IDisposable
         Flags = NotifyMessageIconTip | NotifyShowTip,
         Callback = CallbackMessage,
         Icon = icon,
-        Tip = "PDF2zh Launcher",
+        Tip = currentTip,
         Info = "",
         InfoTitle = "",
     };
@@ -91,6 +93,20 @@ internal sealed class LauncherTray : IDisposable
             data.Version = NotifyVersion;
             Shell_NotifyIconW(NotifySetVersion, ref data);
         }
+    }
+
+    internal void SetTooltip(string? text)
+    {
+        var tip = string.IsNullOrWhiteSpace(text) ? "PDF2zh Launcher" : text.Trim();
+        if (tip.Length > 127)
+            tip = tip[..127];
+        if (string.Equals(tip, currentTip, StringComparison.Ordinal))
+            return;
+        currentTip = tip;
+        if (!Available)
+            return;
+        var data = IconData();
+        Shell_NotifyIconW(NotifyModify, ref data);
     }
 
     private IntPtr HandleMessage(IntPtr hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint reference)
