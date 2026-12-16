@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $env:PYTHONUTF8 = '1'
 $env:PYTHONNOUSERSITE = '1'
@@ -54,13 +54,13 @@ def check_requirements():
             print(f"Server dependency is missing: {requirement}.")
             return "unavailable"
         if not requirement.specifier.contains(installed, prereleases=True):
-            print(f"Server declares {requirement}; the selected Conda environment has {installed}.")
+            print(f"Server declares {requirement}; the bundled environment has {installed}.")
             state = "version-mismatch"
     return state
 
 print("PDF2ZH_REQUIREMENTS=" + check_requirements())
 "@
-    # Pass only ASCII source in the argument that Conda forwards through cmd.exe.
+    # Keep the embedded Python source safe for native command-line argument passing.
     $encodedCheck = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($check))
     return "exec(__import__('base64').b64decode('$encodedCheck'))"
 }
@@ -93,6 +93,8 @@ function Start-WithBundledEnvironment {
 
     $prefix = Join-Path $runtimeRoot $key
     $ready = Join-Path $prefix '.pdf2zh-runtime-ready'
+    $extracted = Join-Path $prefix '.pdf2zh-extracted'
+    $relocated = Join-Path $prefix '.pdf2zh-relocated'
     $python = Join-Path $prefix 'python.exe'
     $unpack = Join-Path $prefix 'Scripts\conda-unpack-script.py'
     $paths = @($prefix, (Join-Path $prefix 'Library\mingw-w64\bin'),
@@ -102,9 +104,12 @@ function Start-WithBundledEnvironment {
     Remove-Item Env:CONDA_EXE, Env:CONDA_PREFIX, Env:CONDA_DEFAULT_ENV, Env:VIRTUAL_ENV -ErrorAction SilentlyContinue
     $env:CONDA_PREFIX = $prefix
 
-    if (-not (Test-Path -LiteralPath $ready -PathType Leaf) -or
-        -not (Test-Path -LiteralPath $python -PathType Leaf)) {
-        [Console]::WriteLine('[PDF2ZH_SETUP] bundled-runtime')
+    $runtimeReady = (Test-Path -LiteralPath $ready -PathType Leaf) -and
+        (Test-Path -LiteralPath $python -PathType Leaf)
+    if (-not $runtimeReady -and (-not (Test-Path -LiteralPath $extracted -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $python -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $unpack -PathType Leaf))) {
+        [Console]::WriteLine('[PDF2ZH_STAGE] extract running')
         New-Item -ItemType Directory -Path $runtimeRoot -Force | Out-Null
         if (Test-Path -LiteralPath $prefix) {
             $partialName = ".incomplete-$key-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
@@ -113,18 +118,31 @@ function Start-WithBundledEnvironment {
         New-Item -ItemType Directory -Path $prefix | Out-Null
         $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
         & $tar -xf $bundle.Archive -C $prefix
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $unpack -PathType Leaf)) {
-            throw 'Could not extract the bundled Windows Python environment.'
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $python -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $unpack -PathType Leaf)) {
+            throw '无法解包内置运行环境。请检查磁盘空间和发布包完整性。'
         }
+        New-Item -ItemType File -Path $extracted | Out-Null
+    }
+    [Console]::WriteLine('[PDF2ZH_STAGE] extract done')
+
+    if (-not $runtimeReady -and -not (Test-Path -LiteralPath $relocated -PathType Leaf)) {
+        [Console]::WriteLine('[PDF2ZH_STAGE] relocate running')
         & $python -I -u -X utf8 $unpack
         if ($LASTEXITCODE -ne 0) {
-            throw 'Could not fix paths in the bundled Python environment.'
+            throw '无法修正内置 Python 环境的路径。请查看前面的日志。'
         }
+        New-Item -ItemType File -Path $relocated | Out-Null
+    }
+    [Console]::WriteLine('[PDF2ZH_STAGE] relocate done')
+
+    [Console]::WriteLine('[PDF2ZH_STAGE] dependencies running')
+    if (-not $runtimeReady) {
         & $python -I -u -X utf8 -m pip --isolated install --disable-pip-version-check --no-index --no-deps --prefix $prefix $bundle.Wheel
         if ($LASTEXITCODE -ne 0) {
-            throw 'Could not install the bundled pypdf wheel.'
+            throw '内置 pypdf 安装失败。请查看前面的日志。'
         }
-        New-Item -ItemType File -Path $ready | Out-Null
+        New-Item -ItemType File -Path $ready -Force | Out-Null
     }
 
     $probe = Get-RequirementsProbe
@@ -137,18 +155,22 @@ function Start-WithBundledEnvironment {
         [Console]::WriteLine('Continuing with the packaged versions. A newer runtime may be required for this Server release.')
     }
 
+    [Console]::WriteLine('[PDF2ZH_STAGE] dependencies done')
+
     $warmed = Join-Path $prefix '.pdf2zh-assets-ready'
     if (-not (Test-Path -LiteralPath $warmed -PathType Leaf)) {
-        [Console]::WriteLine('[PDF2ZH_SETUP] bundled-warmup')
-        & $python -I -u -X utf8 -m babeldoc.main --warmup
-        if ($LASTEXITCODE -eq 0) {
-            New-Item -ItemType File -Path $warmed | Out-Null
-        } else {
-            [Console]::WriteLine('BabelDOC model and font preparation did not finish. Starting Server with the cached assets.')
+        $prepareAssets = Join-Path $PSScriptRoot 'Prepare-BundledAssets.py'
+        & $python -I -u -X utf8 $prepareAssets $prefix
+        if ($LASTEXITCODE -ne 0) {
+            throw '模型或字体准备失败。恢复网络后点击「重试启动」，已完成的步骤会保留。'
         }
+        New-Item -ItemType File -Path $warmed | Out-Null
+    } else {
+        [Console]::WriteLine('[PDF2ZH_STAGE] model done')
+        [Console]::WriteLine('[PDF2ZH_STAGE] fonts done')
     }
 
-    [Console]::WriteLine('[PDF2ZH_SETUP] server')
+    [Console]::WriteLine('[PDF2ZH_STAGE] server running')
     & $python -E -s -u -X utf8 server.py --reuse-running --update-mode=off --enable_venv=False
     exit $LASTEXITCODE
 }
@@ -160,6 +182,6 @@ try {
     }
     Start-WithBundledEnvironment
 } catch {
-    [Console]::Error.WriteLine($_.Exception.Message)
+    [Console]::Error.WriteLine("[PDF2ZH_ERROR] $($_.Exception.Message)")
     exit 1
 }

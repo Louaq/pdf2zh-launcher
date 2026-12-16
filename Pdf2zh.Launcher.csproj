@@ -21,7 +21,7 @@
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
     <None Update="RuntimeBundle.tar.gz;pypdf-7.4.0-py3-none-any.whl"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Update="Start-Pdf2zhServer.ps1;Install-LauncherUpdate.ps1;runtime-assets.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Start-Pdf2zhServer.ps1;Prepare-BundledAssets.py;Install-LauncherUpdate.ps1;runtime-assets.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- Unpackaged WinUI builds do not automatically publish the application PRI and XBF files. -->
   <Target Name="PublishLauncherXamlResources" AfterTargets="Publish">

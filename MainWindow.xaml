@@ -38,6 +38,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -52,7 +53,9 @@
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock x:Name="StatusText" Grid.Row="1" Grid.ColumnSpan="2" Text="等待启动"
                            TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-                <Grid Grid.Row="2" Grid.ColumnSpan="2" ColumnSpacing="12">
+                <TextBlock x:Name="PreparationText" Grid.Row="2" Grid.ColumnSpan="2" FontSize="12"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                <Grid Grid.Row="3" Grid.ColumnSpan="2" ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -83,6 +86,7 @@
                     Style="{StaticResource AccentButtonStyle}" Click="OnStart" />
             <Button x:Name="StopButton" Content="停止 Server" Click="OnStop" IsEnabled="False" />
             <Button x:Name="MonitorButton" Content="打开翻译监控" Click="OnMonitor" IsEnabled="False" />
+            <Button Content="一键排障" Click="OnDiagnose" />
         </StackPanel>
     </Grid>
 </Window>

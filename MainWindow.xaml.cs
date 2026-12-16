@@ -9,6 +9,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 
 namespace Pdf2zh.Launcher;
@@ -28,7 +29,25 @@ public partial class MainWindow : Window
                 Path.Combine(ManagedServer.DirectoryPath, "translated"), StringComparison.OrdinalIgnoreCase);
     }
 
+    private static readonly (string Id, string Label)[] PreparationStages =
+    {
+        ("extract", "解包环境"),
+        ("relocate", "修正路径"),
+        ("dependencies", "检查依赖"),
+        ("model", "版面模型"),
+        ("fonts", "字体与字符映射"),
+        ("server", "启动 Server"),
+    };
+
+    private readonly HashSet<string> completedStages = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource launcherLifetime = new();
+    private readonly LauncherTray? tray;
+    private string? preparationStage;
+    private string? lastStartupError;
+    private bool preparationFailed;
+    private bool diagnosticsOpen;
+    private bool exitFromTray;
+    private Process? logSource;
     private DispatcherQueueTimer? launcherUpdateTimer;
     private Version? launcherInstalledVersion;
     private Version? launcherVersion;
@@ -53,11 +72,16 @@ public partial class MainWindow : Window
         SystemBackdrop = new MicaBackdrop();
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Launcher.ico");
         if (File.Exists(iconPath))
+        {
             AppWindow.SetIcon(iconPath);
+            tray = new LauncherTray(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath,
+                action => DispatcherQueue.TryEnqueue(() => HandleTrayCommand(action)), TrayActionEnabled);
+        }
         AppWindow.Resize(new SizeInt32(860, 680));
         AppWindow.Closing += OnClosing;
         Closed += (_, _) =>
         {
+            tray?.Dispose();
             launcherUpdateTimer?.Stop();
             launcherLifetime.Cancel();
         };
@@ -68,6 +92,7 @@ public partial class MainWindow : Window
         Root.Loaded -= OnLoaded;
         ToolTipService.SetToolTip(ServerVersionText, ManagedServer.DirectoryPath);
         LauncherReleaseLink.NavigateUri = LauncherUpdates.ReleasesPage;
+        ShowPreparation();
         try
         {
             launcherInstalledVersion = LauncherUpdates.InstalledVersion();
@@ -177,6 +202,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            lastStartupError = ex.Message;
             AppendLog(ex.Message);
             StatusText.Text = "内置 Server 准备失败，可点击「重试准备」。";
         }
@@ -244,6 +270,7 @@ public partial class MainWindow : Window
         UpdateButton.IsEnabled = idle;
         UpdateButton.Content = serverInstalled ? "同步 Server 上游" : "重试准备";
         StartButton.IsEnabled = idle && serverInstalled;
+        StartButton.Content = preparationFailed ? "重试启动" : "启动 Server";
         UpdateProgressIndicator();
     }
 
@@ -268,6 +295,11 @@ public partial class MainWindow : Window
         UpdateStartButton();
         MonitorButton.IsEnabled = false;
         loggedPhase = null;
+        preparationStage = null;
+        preparationFailed = false;
+        completedStages.Clear();
+        logSource = null;
+        ShowPreparation();
         AddressText.Text = "";
         StatusText.Text = "正在查找本机 PDF2zh Server…";
 
@@ -280,6 +312,7 @@ public partial class MainWindow : Window
                 lease = ManagedServer.AcquireLock();
                 StatusText.Text = "正在启动 Server…";
                 server = StartServer(directory);
+                logSource = server;
                 StopButton.Content = "停止 Server";
                 StopButton.IsEnabled = true;
             }
@@ -311,6 +344,10 @@ public partial class MainWindow : Window
                     // An orphaned Server can continue listening after its wrapper exits.
                     if (await DiscoverAsync(directory, cancellation) is null)
                     {
+                        preparationFailed = !completedStages.Contains("server");
+                        if (preparationFailed)
+                            lastStartupError ??= $"启动进程退出，退出码 {exitCode}。";
+                        ShowPreparation();
                         StatusText.Text = $"Server 已退出（退出码 {exitCode}）。可查看日志后重试。";
                         break;
                     }
@@ -347,6 +384,9 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            lastStartupError = ex.Message;
+            preparationFailed = true;
+            ShowPreparation();
             AppendLog(ex.Message);
             StatusText.Text = "启动失败。可查看日志后重试。";
         }
@@ -474,6 +514,12 @@ public partial class MainWindow : Window
     {
         connectedServer = result;
         address = result.Address;
+        if (server is not null && result.IsBundled && completedStages.Add("server"))
+        {
+            preparationStage = null;
+            preparationFailed = false;
+            ShowPreparation();
+        }
         StopButton.Content = server is not null || result.IsBundled ? "停止 Server" : "断开连接";
         StopButton.IsEnabled = !stopping;
         AddressText.Text = result.Address.AbsoluteUri;
@@ -500,36 +546,176 @@ public partial class MainWindow : Window
 
         _ = DispatcherQueue.TryEnqueue(() =>
         {
-            if (server != source)
+            if (logSource != source)
                 return;
-            switch (line)
+            const string stagePrefix = "[PDF2ZH_STAGE] ";
+            const string errorPrefix = "[PDF2ZH_ERROR] ";
+            if (line.StartsWith(stagePrefix, StringComparison.Ordinal))
             {
-                case "[PDF2ZH_SETUP] bundled-runtime":
-                    StatusText.Text = "正在解包内置 Python 和翻译引擎…";
-                    break;
-                case "[PDF2ZH_SETUP] bundled-warmup":
-                    StatusText.Text = "正在准备 PDF2zh Next 的模型和字体…";
-                    break;
-                case "[PDF2ZH_SETUP] server":
-                    StatusText.Text = "正在启动 Python Server…";
-                    break;
-                default:
-                    AppendLog(line);
-                    if (line.Contains("BabelDOC resources are ready", StringComparison.Ordinal) ||
-                        line.Contains("BabelDOC 资源已就绪", StringComparison.Ordinal))
-                        loggedPhase = "ready";
-                    else if (line.Contains("Checking first-use resources", StringComparison.Ordinal) ||
-                             line.Contains("正在检查首次翻译所需资源", StringComparison.Ordinal))
-                        loggedPhase = "assets";
-                    else if (line.Contains("Server will check again on the next translation", StringComparison.Ordinal) ||
-                             line.Contains("Server 仍可使用；下次翻译将重新检查", StringComparison.Ordinal))
-                        loggedPhase = "failed";
-                    else if (line.Contains("首次创建 pdf2zh_next 环境", StringComparison.Ordinal) ||
-                             line.Contains("安装 pdf2zh_next 翻译引擎环境", StringComparison.Ordinal))
-                        loggedPhase = "engine";
-                    break;
+                var stage = line[stagePrefix.Length..].Split(' ', 2);
+                var label = stage.Length == 2
+                    ? PreparationStages.FirstOrDefault(item => item.Id == stage[0]).Label
+                    : null;
+                if (label is null)
+                    return;
+                if (stage[1] == "running")
+                {
+                    preparationStage = stage[0];
+                    StatusText.Text = $"正在准备：{label}…";
+                }
+                else if (stage[1] == "done")
+                {
+                    completedStages.Add(stage[0]);
+                    if (preparationStage == stage[0])
+                        preparationStage = null;
+                }
+                ShowPreparation();
+                return;
             }
+            if (line.StartsWith(errorPrefix, StringComparison.Ordinal))
+            {
+                lastStartupError = line[errorPrefix.Length..];
+                preparationFailed = true;
+                ShowPreparation();
+                UpdateStartButton();
+                AppendLog(lastStartupError);
+                return;
+            }
+
+            AppendLog(line);
+            if (line.Contains("BabelDOC resources are ready", StringComparison.Ordinal) ||
+                line.Contains("BabelDOC 资源已就绪", StringComparison.Ordinal))
+                loggedPhase = "ready";
         });
+    }
+
+    private void ShowPreparation()
+    {
+        PreparationText.Text = string.Join("  ·  ", PreparationStages.Select(item =>
+            completedStages.Contains(item.Id) ? $"{item.Label} ✓" :
+            preparationStage == item.Id ? $"{item.Label}（{(preparationFailed ? "失败" : "进行中")}）" :
+            item.Label));
+    }
+
+    private async void OnDiagnose(object sender, RoutedEventArgs e)
+    {
+        if (diagnosticsOpen || closePromptOpen)
+            return;
+
+        diagnosticsOpen = true;
+        try
+        {
+            var endpoint = await DiscoverAsync(ManagedServer.DirectoryPath, launcherLifetime.Token);
+            var report = new StringBuilder()
+                .AppendLine(ServerVersionText.Text)
+                .AppendLine($"内置 Server 路径：{ManagedServer.DirectoryPath}")
+                .AppendLine($"GitHub 更新：{LauncherUpdateStatus.Text}")
+                .AppendLine($"准备步骤：{PreparationText.Text}");
+
+            if (endpoint is { } current)
+            {
+                report.AppendLine($"监听地址：{current.Address}").AppendLine(
+                    current.IsBundled ? "服务归属：当前启动器的内置 Server" : "服务归属：其他目录启动的 Server");
+                if (current.IsBundled)
+                {
+                    try
+                    {
+                        using var listener = ServerListener.Open(current.Address.Port);
+                        if (listener is not null)
+                            report.AppendLine($"监听进程：{listener.ProcessName}（PID {listener.Id}）");
+                    }
+                    catch (Exception ex)
+                    {
+                        report.AppendLine($"监听进程核对：{ex.Message}");
+                    }
+                }
+            }
+            else
+            {
+                report.AppendLine("监听地址：没有发现在线的 PDF2zh Server")
+                    .AppendLine($"启动状态：{StatusText.Text}");
+            }
+
+            if (lastStartupError is { } error)
+                report.AppendLine($"最近一次启动失败：{error}");
+
+            var text = report.ToString().TrimEnd();
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                Title = "PDF2zh 一键排障",
+                Content = new TextBox
+                {
+                    Text = text,
+                    IsReadOnly = true,
+                    TextWrapping = TextWrapping.Wrap,
+                    AcceptsReturn = true,
+                    MaxHeight = 330,
+                },
+                PrimaryButtonText = "复制诊断",
+                SecondaryButtonText = endpoint is null && serverInstalled && session is null ? "重试启动" : "",
+                CloseButtonText = "关闭",
+            };
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary)
+            {
+                var data = new DataPackage();
+                data.SetText(text);
+                Clipboard.SetContent(data);
+            }
+            else if (result == ContentDialogResult.Secondary)
+            {
+                _ = RunAsync();
+            }
+        }
+        catch (OperationCanceledException) when (launcherLifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"排障信息不可用。{ex.Message}");
+        }
+        finally
+        {
+            diagnosticsOpen = false;
+        }
+    }
+
+    private bool TrayActionEnabled(LauncherTray.Action action) => action switch
+    {
+        LauncherTray.Action.Monitor => address is not null,
+        LauncherTray.Action.Stop => session is not null && !stopping,
+        _ => true,
+    };
+
+    private async void HandleTrayCommand(LauncherTray.Action action)
+    {
+        switch (action)
+        {
+            case LauncherTray.Action.Show:
+                ShowLauncherWindow();
+                break;
+            case LauncherTray.Action.Monitor:
+                OpenMonitor();
+                break;
+            case LauncherTray.Action.Stop:
+                await StopServerAsync();
+                break;
+            case LauncherTray.Action.Exit:
+                ShowLauncherWindow();
+                exitFromTray = true;
+                Close();
+                break;
+        }
+    }
+
+    private void ShowLauncherWindow()
+    {
+        AppWindow.Show();
+        if (AppWindow.Presenter is OverlappedPresenter presenter &&
+            presenter.State == OverlappedPresenterState.Minimized)
+            presenter.Restore();
+        Activate();
     }
 
     private void AppendLog(string line)
@@ -629,7 +815,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnMonitor(object sender, RoutedEventArgs e)
+    private void OnMonitor(object sender, RoutedEventArgs e) => OpenMonitor();
+
+    private void OpenMonitor()
     {
         if (address is null)
             return;
@@ -647,7 +835,16 @@ public partial class MainWindow : Window
     {
         if (closeAfterStop)
             return;
-        if (serverMaintenance || stopping || closePromptOpen)
+        var requestedExit = exitFromTray;
+        exitFromTray = false;
+        if (!requestedExit && tray?.Available == true && !closePromptOpen && !diagnosticsOpen &&
+            (session is not null || serverMaintenance))
+        {
+            e.Cancel = true;
+            AppWindow.Hide();
+            return;
+        }
+        if (serverMaintenance || stopping || closePromptOpen || diagnosticsOpen)
         {
             e.Cancel = true;
             return;

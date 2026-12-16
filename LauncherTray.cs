@@ -1,0 +1,198 @@
+using System.Runtime.InteropServices;
+
+namespace Pdf2zh.Launcher;
+
+internal sealed class LauncherTray : IDisposable
+{
+    internal enum Action
+    {
+        Show = 1,
+        Monitor,
+        Stop,
+        Exit,
+    }
+
+    private const uint CallbackMessage = 0x8000 + 51;
+    private const uint DestroyMessage = 0x0082;
+    private const uint ContextMenuMessage = 0x007B;
+    private const uint LeftButtonUp = 0x0202;
+    private const uint RightButtonUp = 0x0205;
+    private const uint NotifySelect = 0x0400;
+    private const uint NotifyKeySelect = 0x0401;
+    private const uint NotifyAdd = 0;
+    private const uint NotifyDelete = 2;
+    private const uint NotifySetVersion = 4;
+    private const uint NotifyMessageIconTip = 0x07;
+    private const uint NotifyShowTip = 0x80;
+    private const uint NotifyVersion = 4;
+    private const uint MenuDisabled = 0x03;
+    private const uint MenuSeparator = 0x0800;
+    private const uint ReturnMenuCommand = 0x0100;
+    private const uint RightMenuButton = 0x0002;
+    private const uint LoadFromFile = 0x0010;
+    private const uint ImageIcon = 1;
+
+    private readonly IntPtr window;
+    private readonly uint taskbarCreated;
+    private readonly SubclassCallback callback;
+    private readonly System.Action<Action> onCommand;
+    private readonly Func<Action, bool> isEnabled;
+    private IntPtr icon;
+    private bool hooked;
+
+    internal bool Available { get; private set; }
+
+    internal LauncherTray(IntPtr window, string iconPath, System.Action<Action> onCommand, Func<Action, bool> isEnabled)
+    {
+        this.window = window;
+        this.onCommand = onCommand;
+        this.isEnabled = isEnabled;
+        callback = HandleMessage;
+        taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
+        icon = LoadImageW(IntPtr.Zero, iconPath, ImageIcon, 0, 0, LoadFromFile);
+        if (icon == IntPtr.Zero || !SetWindowSubclass(window, callback, 1, 0))
+        {
+            Dispose();
+            return;
+        }
+
+        hooked = true;
+        AddIcon();
+    }
+
+    private NotifyIconData IconData() => new()
+    {
+        Size = (uint)Marshal.SizeOf<NotifyIconData>(),
+        Window = window,
+        Id = 1,
+        Flags = NotifyMessageIconTip | NotifyShowTip,
+        Callback = CallbackMessage,
+        Icon = icon,
+        Tip = "PDF2zh Launcher",
+        Info = "",
+        InfoTitle = "",
+    };
+
+    private void AddIcon()
+    {
+        var data = IconData();
+        Available = Shell_NotifyIconW(NotifyAdd, ref data);
+        if (Available)
+        {
+            data.Version = NotifyVersion;
+            Shell_NotifyIconW(NotifySetVersion, ref data);
+        }
+    }
+
+    private IntPtr HandleMessage(IntPtr hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint reference)
+    {
+        if (message == CallbackMessage)
+        {
+            var action = (uint)lParam & 0xFFFF;
+            if (action is ContextMenuMessage or RightButtonUp)
+                ShowMenu();
+            else if (action is NotifySelect or NotifyKeySelect or LeftButtonUp)
+                onCommand(Action.Show);
+            return IntPtr.Zero;
+        }
+
+        if (taskbarCreated != 0 && message == taskbarCreated)
+            AddIcon();
+        else if (message == DestroyMessage)
+            Dispose();
+
+        return DefSubclassProc(hwnd, message, wParam, lParam);
+    }
+
+    private void ShowMenu()
+    {
+        if (!GetCursorPos(out var position))
+            return;
+        var menu = CreatePopupMenu();
+        if (menu == IntPtr.Zero)
+            return;
+
+        try
+        {
+            AddMenuItem(menu, Action.Show, "打开启动器");
+            AddMenuItem(menu, Action.Monitor, "打开翻译监控");
+            AddMenuItem(menu, Action.Stop, "停止 Server");
+            AppendMenuW(menu, MenuSeparator, 0, null);
+            AddMenuItem(menu, Action.Exit, "退出启动器");
+            SetForegroundWindow(window);
+            var selected = TrackPopupMenuEx(menu, ReturnMenuCommand | RightMenuButton,
+                position.X, position.Y, window, IntPtr.Zero);
+            PostMessageW(window, 0, 0, 0);
+            if (selected != 0)
+                onCommand((Action)selected);
+        }
+        finally
+        {
+            DestroyMenu(menu);
+        }
+    }
+
+    private void AddMenuItem(IntPtr menu, Action action, string text) =>
+        AppendMenuW(menu, isEnabled(action) ? 0 : MenuDisabled, (nuint)action, text);
+
+    public void Dispose()
+    {
+        if (Available)
+        {
+            var data = IconData();
+            Shell_NotifyIconW(NotifyDelete, ref data);
+            Available = false;
+        }
+        if (hooked)
+        {
+            RemoveWindowSubclass(window, callback, 1);
+            hooked = false;
+        }
+        if (icon != IntPtr.Zero)
+        {
+            DestroyIcon(icon);
+            icon = IntPtr.Zero;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NotifyIconData
+    {
+        public uint Size;
+        public IntPtr Window;
+        public uint Id, Flags, Callback;
+        public IntPtr Icon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Tip;
+        public uint State, StateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string Info;
+        public uint Version;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string InfoTitle;
+        public uint InfoFlags;
+        public Guid GuidItem;
+        public IntPtr BalloonIcon;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point
+    {
+        public int X, Y;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate IntPtr SubclassCallback(IntPtr hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint reference);
+
+    [DllImport("comctl32.dll")] private static extern bool SetWindowSubclass(IntPtr hwnd, SubclassCallback callback, nuint id, nuint reference);
+    [DllImport("comctl32.dll")] private static extern bool RemoveWindowSubclass(IntPtr hwnd, SubclassCallback callback, nuint id);
+    [DllImport("comctl32.dll")] private static extern IntPtr DefSubclassProc(IntPtr hwnd, uint message, nuint wParam, nint lParam);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern bool Shell_NotifyIconW(uint message, ref NotifyIconData data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern uint RegisterWindowMessageW(string message);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern IntPtr LoadImageW(IntPtr instance, string name, uint type, int width, int height, uint flags);
+    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll")] private static extern IntPtr CreatePopupMenu();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern bool AppendMenuW(IntPtr menu, uint flags, nuint id, string? text);
+    [DllImport("user32.dll")] private static extern uint TrackPopupMenuEx(IntPtr menu, uint flags, int x, int y, IntPtr window, IntPtr parameters);
+    [DllImport("user32.dll")] private static extern bool DestroyMenu(IntPtr menu);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern bool PostMessageW(IntPtr window, uint message, nuint wParam, nint lParam);
+}
