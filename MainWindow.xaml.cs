@@ -20,7 +20,6 @@ public partial class MainWindow : Window
     private readonly List<string> pendingLogLines = new();
     private readonly LauncherTray? tray;
     private UiState state = UiState.Preparing;
-    private DispatcherQueueTimer? launcherUpdateTimer;
     private DispatcherQueueTimer? logFlushTimer;
     private SemanticVersion? launcherInstalledVersion;
     private SemanticVersion? launcherVersion;
@@ -55,7 +54,6 @@ public partial class MainWindow : Window
         {
             closed = true;
             tray?.Dispose();
-            launcherUpdateTimer?.Stop();
             logFlushTimer?.Stop();
             launcherLifetime.Cancel();
             session?.Dispose();
@@ -86,6 +84,36 @@ public partial class MainWindow : Window
             height));
     }
 
+    private void ShowUpdateProgress(string text)
+    {
+        UpdateProgressPanel.Visibility = Visibility.Visible;
+        UpdateProgressText.Text = text;
+        UpdateProgressBar.IsIndeterminate = true;
+        UpdateProgressBar.Value = 0;
+    }
+
+    private void ShowUpdateDownloadProgress(string label, long received, long total)
+    {
+        UpdateProgressPanel.Visibility = Visibility.Visible;
+        UpdateProgressText.Text = FormatDownloadStatus(label, received, total);
+        if (total > 0)
+        {
+            UpdateProgressBar.IsIndeterminate = false;
+            UpdateProgressBar.Value = Math.Clamp(received * 100.0 / total, 0, 100);
+        }
+        else
+        {
+            UpdateProgressBar.IsIndeterminate = true;
+        }
+    }
+
+    private void HideUpdateProgress()
+    {
+        UpdateProgressPanel.Visibility = Visibility.Collapsed;
+        UpdateProgressBar.IsIndeterminate = false;
+        UpdateProgressBar.Value = 0;
+    }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         Root.Loaded -= OnLoaded;
@@ -105,21 +133,13 @@ public partial class MainWindow : Window
         logFlushTimer.Tick += (_, _) => FlushLogBuffer();
         logFlushTimer.Start();
         await PrepareServerAsync();
-        if (launcherInstalledVersion is not null)
-        {
-            launcherUpdateTimer = DispatcherQueue.CreateTimer();
-            launcherUpdateTimer.Interval = TimeSpan.FromHours(1);
-            launcherUpdateTimer.Tick += (_, _) => _ = CheckLauncherUpdateAsync();
-            launcherUpdateTimer.Start();
-            await CheckLauncherUpdateAsync();
-        }
     }
 
     private async void OnCheckLauncherUpdate(object sender, RoutedEventArgs e)
     {
         try
         {
-            await CheckLauncherUpdateAsync(manual: true);
+            await CheckLauncherUpdateAsync();
         }
         catch (Exception ex)
         {
@@ -127,20 +147,19 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task CheckLauncherUpdateAsync(bool manual = false)
+    private async Task CheckLauncherUpdateAsync()
     {
-        if ((!manual && launcherInstalledVersion is null) || checkingLauncherUpdate ||
-            launcherLifetime.IsCancellationRequested)
+        if (checkingLauncherUpdate || launcherLifetime.IsCancellationRequested)
             return;
 
         checkingLauncherUpdate = true;
-        LauncherUpdateButton.IsEnabled = false;
+        UpdateUi();
         var cancellation = launcherLifetime.Token;
         try
         {
             if (pendingLauncherUpdate is null)
             {
-                LogLauncherUpdate("正在检查 GitHub 上的启动器版本…");
+                ShowUpdateProgress("正在检查 GitHub 上的启动器版本…");
                 var release = await LauncherUpdates.FindLatestAsync(cancellation);
                 LauncherReleaseLink.NavigateUri = release.Page;
                 if (launcherVersion is { } current && release.Version.CompareTo(current) <= 0)
@@ -160,18 +179,11 @@ public partial class MainWindow : Window
                 }
 
                 var downloadLabel = $"正在下载启动器 v{release.Version}";
-                var lastBucket = -1;
-                LogLauncherUpdate($"发现 v{release.Version}，正在下载安装包…");
+                ShowUpdateProgress($"正在下载启动器 v{release.Version}…");
                 pendingLauncherUpdate = await LauncherUpdates.DownloadAsync(candidate, cancellation, (received, total) =>
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        var bucket = total > 0 ? Math.Clamp((int)(received * 100 / total), 0, 100) / 20 : 0;
-                        if (bucket != lastBucket || (total > 0 && received >= total))
-                        {
-                            lastBucket = bucket;
-                            AppendLog($"启动器更新：{FormatDownloadStatus(downloadLabel, received, total)}");
-                        }
-                    }));
+                {
+                    DispatcherQueue.TryEnqueue(() => ShowUpdateDownloadProgress(downloadLabel, received, total));
+                });
                 LogLauncherUpdate($"v{release.Version} 已下载并校验，将在内置 Server 停止后安装。");
             }
 
@@ -199,7 +211,10 @@ public partial class MainWindow : Window
         {
             checkingLauncherUpdate = false;
             if (!closed)
-                LauncherUpdateButton.IsEnabled = !launcherLifetime.IsCancellationRequested;
+            {
+                HideUpdateProgress();
+                UpdateUi();
+            }
         }
     }
 
@@ -292,7 +307,8 @@ public partial class MainWindow : Window
         if (state != UiState.Ready || !serverInstalled || session is not null)
             return;
         ApplyState(UiState.Updating);
-        StatusText.Text = "正在检查本机 Server…";
+        StatusText.Text = "正在同步 Server 上游…";
+        ShowUpdateProgress("正在检查本机 Server…");
         try
         {
             if (await ServerDiscovery.DiscoverAsync(ManagedServer.DirectoryPath, CancellationToken.None) is not null)
@@ -302,24 +318,12 @@ public partial class MainWindow : Window
             }
 
             const string downloadLabel = "正在下载 Server 更新";
-            var lastBucket = -1;
             var result = await Task.Run(() => ManagedServer.UpdateAsync(
-                message => DispatcherQueue.TryEnqueue(() =>
+                message => DispatcherQueue.TryEnqueue(() => ShowUpdateProgress(message)),
+                (received, total) =>
                 {
-                    StatusText.Text = message;
-                    AppendLog(message);
-                }),
-                (received, total) => DispatcherQueue.TryEnqueue(() =>
-                {
-                    var bucket = total > 0 ? Math.Clamp((int)(received * 100 / total), 0, 100) / 20 : 0;
-                    if (bucket != lastBucket || (total > 0 && received >= total))
-                    {
-                        lastBucket = bucket;
-                        var text = FormatDownloadStatus(downloadLabel, received, total);
-                        StatusText.Text = text;
-                        AppendLog($"Server 更新：{text}");
-                    }
-                })));
+                    DispatcherQueue.TryEnqueue(() => ShowUpdateDownloadProgress(downloadLabel, received, total));
+                }));
             AppendLog(result);
             StatusText.Text = result;
             ShowInstalledVersion();
@@ -331,6 +335,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            HideUpdateProgress();
             ApplyState(UiState.Ready);
         }
     }
@@ -349,8 +354,9 @@ public partial class MainWindow : Window
         var busy = state is UiState.Preparing or UiState.Starting or UiState.Stopping or UiState.Updating;
         StatusProgress.IsActive = busy;
         StatusProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        LauncherUpdateButton.IsEnabled = !checkingLauncherUpdate && !launcherLifetime.IsCancellationRequested;
-        UpdateButton.IsEnabled = state == UiState.Ready && serverInstalled;
+        LauncherUpdateButton.IsEnabled = !checkingLauncherUpdate && state != UiState.Updating &&
+            !launcherLifetime.IsCancellationRequested;
+        UpdateButton.IsEnabled = state == UiState.Ready && serverInstalled && !checkingLauncherUpdate;
         RetryPrepareButton.Visibility = state == UiState.Ready && !serverInstalled
             ? Visibility.Visible : Visibility.Collapsed;
         StartButton.IsEnabled = state == UiState.Ready && serverInstalled;
