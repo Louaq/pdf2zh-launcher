@@ -754,7 +754,7 @@ public partial class MainWindow : Window
         var requestedExit = exitFromTray;
         exitFromTray = false;
         var busy = state is UiState.Preparing or UiState.Starting or UiState.Stopping or UiState.Updating;
-        if (!requestedExit && tray?.Available == true && !closePromptOpen && (session is not null || busy))
+        if (!requestedExit && tray?.Available == true && !closePromptOpen)
         {
             e.Cancel = true;
             AppWindow.Hide();
