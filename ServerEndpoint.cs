@@ -6,5 +6,5 @@ internal readonly record struct ServerEndpoint(Uri Address, string? Phase, strin
 {
     internal bool IsBundled => !string.IsNullOrEmpty(OutputDirectory) &&
         string.Equals(Path.TrimEndingDirectorySeparator(OutputDirectory),
-            Path.Combine(ManagedServer.DirectoryPath, "translated"), StringComparison.OrdinalIgnoreCase);
+            Path.Combine(LauncherConfig.ServerDirectory, "translated"), StringComparison.OrdinalIgnoreCase);
 }

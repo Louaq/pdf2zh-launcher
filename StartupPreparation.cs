@@ -2,8 +2,6 @@ namespace Pdf2zh.Launcher;
 
 internal sealed class StartupPreparation
 {
-    private const string StagePrefix = "[PDF2ZH_STAGE] ";
-    private const string ErrorPrefix = "[PDF2ZH_ERROR] ";
     private static readonly (string Id, string Label)[] Stages =
     {
         ("extract", "解包环境"),
@@ -26,49 +24,40 @@ internal sealed class StartupPreparation
         completedStages.Clear();
     }
 
-    internal bool TryApplyStageLine(string line, out string? label, out string? status)
+    internal static bool TryGetLabel(string stageId, out string label)
     {
-        label = null;
-        status = null;
-        if (!line.StartsWith(StagePrefix, StringComparison.Ordinal))
+        foreach (var item in Stages)
+        {
+            if (item.Id == stageId)
+            {
+                label = item.Label;
+                return true;
+            }
+        }
+        label = "";
+        return false;
+    }
+
+    internal bool ApplyStage(string stageId, string status)
+    {
+        if (!TryGetLabel(stageId, out _))
             return false;
-
-        var stage = line[StagePrefix.Length..].Split(' ', 2);
-        if (stage.Length != 2)
-            return true;
-        var match = Stages.FirstOrDefault(item => item.Id == stage[0]);
-        if (match.Label is null)
-            return true;
-
-        label = match.Label;
-        status = stage[1];
         if (status == "running")
         {
-            CurrentStage = stage[0];
+            CurrentStage = stageId;
         }
         else if (status == "done")
         {
-            completedStages.Add(stage[0]);
-            if (CurrentStage == stage[0])
+            completedStages.Add(stageId);
+            if (CurrentStage == stageId)
                 CurrentStage = null;
         }
         return true;
     }
 
-    internal static bool TryReadError(string line, out string message)
-    {
-        if (line.StartsWith(ErrorPrefix, StringComparison.Ordinal))
-        {
-            message = line[ErrorPrefix.Length..];
-            return true;
-        }
-        message = "";
-        return false;
-    }
+    internal void MarkFailed(bool failed = true) => Failed = failed;
 
     internal bool IsCompleted(string stageId) => completedStages.Contains(stageId);
-
-    internal void SetFailed(bool failed) => Failed = failed;
 
     internal bool TryMarkServerStarted()
     {

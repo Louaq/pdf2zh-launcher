@@ -34,27 +34,43 @@ internal static class ServerListener
         if (listenerPid is null)
             return null;
 
-        using var document = JsonDocument.Parse(File.ReadAllText(DiscoveryPath));
-        var discovery = document.RootElement;
-        if (discovery.GetProperty("port").GetInt32() != port ||
-            discovery.GetProperty("pid").GetInt32() != listenerPid ||
-            !discovery.GetProperty("updatedAt").TryGetDateTimeOffset(out var published))
-            throw new InvalidOperationException("监听端口与 Server 发现记录不一致，无法确认要停止的进程。");
-
-        var process = Process.GetProcessById(listenerPid.Value);
+        JsonDocument document;
         try
         {
-            if (!process.ProcessName.Equals("python", StringComparison.OrdinalIgnoreCase) ||
-                process.StartTime.ToUniversalTime() >= published.UtcDateTime.AddSeconds(1) ||
-                ListeningProcessId(port) != process.Id)
-                throw new InvalidOperationException("监听进程已变化，请刷新连接后重试。");
-
-            return process;
+            document = JsonDocument.Parse(File.ReadAllText(DiscoveryPath));
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            process.Dispose();
-            throw;
+            throw new InvalidOperationException("无法读取 Server 发现记录，不能确认要停止的进程。", ex);
+        }
+
+        using (document)
+        {
+            var discovery = document.RootElement;
+            if (discovery.ValueKind != JsonValueKind.Object ||
+                !discovery.TryGetProperty("port", out var portElement) || !portElement.TryGetInt32(out var publishedPort) ||
+                publishedPort != port ||
+                !discovery.TryGetProperty("pid", out var pidElement) || !pidElement.TryGetInt32(out var publishedPid) ||
+                publishedPid != listenerPid ||
+                !discovery.TryGetProperty("updatedAt", out var updatedElement) ||
+                !updatedElement.TryGetDateTimeOffset(out var published))
+                throw new InvalidOperationException("监听端口与 Server 发现记录不一致，无法确认要停止的进程。");
+
+            var process = Process.GetProcessById(listenerPid.Value);
+            try
+            {
+                if (!process.ProcessName.Equals("python", StringComparison.OrdinalIgnoreCase) ||
+                    process.StartTime.ToUniversalTime() >= published.UtcDateTime.AddSeconds(1) ||
+                    ListeningProcessId(port) != process.Id)
+                    throw new InvalidOperationException("监听进程已变化，请刷新连接后重试。");
+
+                return process;
+            }
+            catch
+            {
+                process.Dispose();
+                throw;
+            }
         }
     }
 

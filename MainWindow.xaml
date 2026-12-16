@@ -87,6 +87,7 @@
         </Grid>
 
         <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8">
+            <Button x:Name="RetryPrepareButton" Content="重试准备" Click="OnRetryPrepare" Visibility="Collapsed" />
             <Button x:Name="StartButton" IsEnabled="False" Content="启动 Server"
                     Style="{StaticResource AccentButtonStyle}" Click="OnStart" />
             <Button x:Name="StopButton" Content="停止 Server" Click="OnStop" IsEnabled="False" />

@@ -6,3 +6,11 @@
 /pypdf-7.4.0-py3-none-any.whl
 /Pdf2zh-Launcher-*-win-x64-portable.zip
 /Pdf2zh-Launcher-*-win-x64-portable.zip.sha256
+/server/
+/runtime/
+/logs/
+/server.lock
+/server-stage-*/
+/server-update-journal.json*
+/server-installed-files.json*
+*.tmp

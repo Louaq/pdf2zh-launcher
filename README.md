@@ -10,11 +10,11 @@
 
 如果 Server 已运行，窗口会连接已有实例。Server 运行期间关闭窗口会隐藏到系统托盘，托盘菜单可以恢复窗口、打开监控、停止服务或退出启动器。
 
-首次启动分别执行解包、路径修正、依赖检查、模型与字体准备。失败后点击「重试启动」，已完成的阶段可以继续复用。
+首次启动分别执行解包、路径修正、依赖检查、模型与字体准备。失败后点击「重试启动」，已完成的阶段可以继续复用。启动前会按 `runtime-assets.json` 校验内置运行环境文件的 SHA-256。运行日志同时写入启动器目录的 `logs\launcher-日期.log`。
 
 ## 同步上游更新
 
-停止正在运行的 Server 后，点击「同步上游更新」。同步会更新 Server 程序，发布包内的 Python 环境按自己的版本维护。启动器从上游 GitHub 正式发布读取版本和 `server.zip`，确认下载版本后替换程序文件。用户配置、翻译结果、日志和本地环境保存在内置 Server 目录，旧外部目录里的译文也可继续从原路径访问。
+停止正在运行的 Server 后，点击「同步上游更新」。同步会更新 Server 程序，发布包内的 Python 环境按自己的版本维护。启动器从上游 GitHub 正式发布读取版本和 `server.zip`，校验 SHA-256 后以带回滚日志的方式原子替换程序文件，并清理旧版本记录的程序文件。用户配置、翻译结果、日志和本地环境保存在内置 Server 目录，旧外部目录里的译文也可继续从原路径访问。
 
 ## 发布
 
@@ -24,7 +24,7 @@
 dotnet publish .\Pdf2zh.Launcher.csproj -c Release -r win-x64 --self-contained true -o .\publish
 ```
 
-Windows x64 自包含发布包位于 `publish`。编译时通过 NuGet 还原 Windows App SDK。发布目录中的 `server`、`Start-Pdf2zhServer.ps1`、`RuntimeBundle.tar.gz`、`pypdf-7.4.0-py3-none-any.whl` 和可执行文件应一起分发。复制到新的安装位置后，启动器会重新解包 runtime。
+Windows x64 自包含发布包位于 `publish`。编译时通过 NuGet 还原 Windows App SDK。发布目录中的 `server`、`Start-Pdf2zhServer.ps1`、`Prepare-BundledAssets.py`、`CheckRequirements.py`、`runtime-assets.json`、`RuntimeBundle.tar.gz`、`pypdf-7.4.0-py3-none-any.whl` 和可执行文件应一起分发。复制到新的安装位置后，启动器会重新解包 runtime。
 
 
 ## GitHub 安装版和便携版

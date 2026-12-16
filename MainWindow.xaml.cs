@@ -12,28 +12,30 @@ namespace Pdf2zh.Launcher;
 
 public partial class MainWindow : Window
 {
+    private enum UiState { Preparing, Ready, Starting, Running, Stopping, Updating }
+
     private readonly StartupPreparation preparation = new();
     private readonly CancellationTokenSource launcherLifetime = new();
+    private readonly LauncherLog launcherLog = new(LauncherConfig.LogDirectory);
+    private readonly List<string> pendingLogLines = new();
     private readonly LauncherTray? tray;
-    private bool exitFromTray;
-    private Process? logSource;
+    private UiState state = UiState.Preparing;
     private DispatcherQueueTimer? launcherUpdateTimer;
-    private Version? launcherInstalledVersion;
-    private Version? launcherVersion;
+    private DispatcherQueueTimer? logFlushTimer;
+    private SemanticVersion? launcherInstalledVersion;
+    private SemanticVersion? launcherVersion;
     private LauncherUpdates.Downloaded? pendingLauncherUpdate;
-    private bool checkingLauncherUpdate;
-    private CancellationTokenSource? session;
-    private Process? server;
-    private Uri? address;
+    private ServerSession? session;
+    private CancellationTokenSource? startCancellation;
     private ServerEndpoint? connectedServer;
-    private bool stopping;
+    private bool serverInstalled;
+    private bool checkingLauncherUpdate;
+    private bool exitFromTray;
     private bool closeAfterStop;
     private bool closePromptOpen;
     private bool logScrollQueued;
     private ScrollViewer? logScrollViewer;
-    private bool serverMaintenance;
-    private bool serverInstalled;
-    private string? loggedPhase;
+    private bool closed;
 
     public MainWindow()
     {
@@ -50,9 +52,14 @@ public partial class MainWindow : Window
         AppWindow.Closing += OnClosing;
         Closed += (_, _) =>
         {
+            closed = true;
             tray?.Dispose();
             launcherUpdateTimer?.Stop();
+            logFlushTimer?.Stop();
             launcherLifetime.Cancel();
+            session?.Dispose();
+            session = null;
+            launcherLog.Dispose();
         };
     }
 
@@ -81,8 +88,12 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            AppendLog(ex.Message);
+            LogError("读取启动器版本失败", ex);
         }
+        logFlushTimer = DispatcherQueue.CreateTimer();
+        logFlushTimer.Interval = TimeSpan.FromMilliseconds(LauncherConfig.LogFlushIntervalMilliseconds);
+        logFlushTimer.Tick += (_, _) => FlushLogBuffer();
+        logFlushTimer.Start();
         await PrepareServerAsync();
         if (launcherInstalledVersion is not null)
         {
@@ -98,8 +109,18 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnCheckLauncherUpdate(object sender, RoutedEventArgs e) =>
-        await CheckLauncherUpdateAsync(manual: true);
+    private async void OnCheckLauncherUpdate(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await CheckLauncherUpdateAsync(manual: true);
+        }
+        catch (Exception ex)
+        {
+            LogError("检查启动器更新失败", ex);
+            LauncherUpdateStatus.Text = "启动器更新检查或下载失败，可查看运行日志。";
+        }
+    }
 
     private async Task CheckLauncherUpdateAsync(bool manual = false)
     {
@@ -117,7 +138,7 @@ public partial class MainWindow : Window
                 LauncherUpdateStatus.Text = "正在检查 GitHub 上的启动器版本…";
                 var release = await LauncherUpdates.FindLatestAsync(cancellation);
                 LauncherReleaseLink.NavigateUri = release.Page;
-                if (launcherVersion is { } current && release.Version <= current)
+                if (launcherVersion is { } current && release.Version.CompareTo(current) <= 0)
                 {
                     LauncherUpdateStatus.Text = $"当前版本 v{current} 已是最新版本。";
                     return;
@@ -148,11 +169,11 @@ public partial class MainWindow : Window
 
             LauncherUpdateStatus.Text = $"v{pendingLauncherUpdate.Release.Version} 已下载，等待 Server 停止后安装。";
 
-            if (session is not null || serverMaintenance || stopping || closePromptOpen)
+            if (session is not null || state != UiState.Ready || closePromptOpen)
                 return;
             if (await ServerDiscovery.DiscoverAsync(ManagedServer.DirectoryPath, cancellation) is { IsBundled: true })
                 return;
-            if (session is not null || serverMaintenance || stopping || closePromptOpen)
+            if (session is not null || state != UiState.Ready || closePromptOpen)
                 return;
 
             cancellation.ThrowIfCancellationRequested();
@@ -167,20 +188,22 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             LauncherUpdateStatus.Text = "启动器更新检查或下载失败，可查看运行日志。";
-            AppendLog(ex is OperationCanceledException ? "启动器更新下载超时。" : $"启动器更新失败。{ex.Message}");
+            LogError("启动器更新", ex);
         }
         finally
         {
             HideDownloadProgress();
             checkingLauncherUpdate = false;
-            LauncherUpdateButton.IsEnabled = !launcherLifetime.IsCancellationRequested;
+            if (!closed)
+                LauncherUpdateButton.IsEnabled = !launcherLifetime.IsCancellationRequested;
         }
     }
 
     private async Task PrepareServerAsync()
     {
-        serverMaintenance = true;
-        UpdateStartButton();
+        if (serverInstalled || state is not (UiState.Preparing or UiState.Ready))
+            return;
+        ApplyState(UiState.Preparing);
         StatusText.Text = "正在准备内置 Server…";
         try
         {
@@ -191,19 +214,31 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            AppendLog(ex.Message);
+            serverInstalled = false;
+            LogError("准备内置 Server 失败", ex);
             StatusText.Text = "内置 Server 准备失败，可点击「重试准备」。";
         }
         finally
         {
-            serverMaintenance = false;
-            UpdateStartButton();
+            ApplyState(UiState.Ready);
+        }
+    }
+
+    private async void OnRetryPrepare(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await PrepareServerAsync();
+        }
+        catch (Exception ex)
+        {
+            LogError("重试准备失败", ex);
         }
     }
 
     private void ShowInstalledVersion()
     {
-        var serverVersion = $"内置 Server {ManagedServer.InstalledVersion}";
+        var serverVersion = $"内置 Server {ManagedServer.InstalledVersion?.ToString() ?? "未知版本"}";
         var mode = launcherInstalledVersion is null ? "便携版" : "安装版";
         ServerVersionText.Text = launcherVersion is { } launcher
             ? $"{mode} v{launcher} · {serverVersion}"
@@ -250,18 +285,26 @@ public partial class MainWindow : Window
         DownloadProgressBar.Value = 0;
         DownloadProgressBar.Visibility = Visibility.Collapsed;
     }
+
     private async void OnUpdateServer(object sender, RoutedEventArgs e)
     {
-        if (serverMaintenance || session is not null)
-            return;
-        if (!serverInstalled)
+        try
         {
-            await PrepareServerAsync();
-            return;
+            await UpdateServerAsync();
         }
+        catch (Exception ex)
+        {
+            LogError("同步 Server 上游失败", ex);
+            StatusText.Text = "同步上游更新失败，可查看日志后重试。";
+        }
+    }
 
-        serverMaintenance = true;
-        UpdateStartButton();
+    private async Task UpdateServerAsync()
+    {
+        if (state != UiState.Ready || !serverInstalled || session is not null)
+            return;
+        ApplyState(UiState.Updating);
+        StatusText.Text = "正在检查本机 Server…";
         try
         {
             if (await ServerDiscovery.DiscoverAsync(ManagedServer.DirectoryPath, CancellationToken.None) is not null)
@@ -288,227 +331,263 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            AppendLog(ex.Message);
+            LogError("同步 Server 上游失败", ex);
             StatusText.Text = "同步上游更新失败，可查看日志后重试。";
         }
         finally
         {
             HideDownloadProgress();
-            serverMaintenance = false;
-            UpdateStartButton();
+            ApplyState(UiState.Ready);
         }
     }
 
-    private void UpdateStartButton()
+    private void ApplyState(UiState next)
     {
-        var idle = !serverMaintenance && session is null;
-        UpdateButton.IsEnabled = idle;
-        UpdateButton.Content = serverInstalled ? "同步 Server 上游" : "重试准备";
-        StartButton.IsEnabled = idle && serverInstalled;
-        StartButton.Content = preparation.Failed ? "重试启动" : "启动 Server";
-        UpdateProgressIndicator();
+        state = next;
+        UpdateUi();
+        if (next == UiState.Ready && pendingLauncherUpdate is not null && !checkingLauncherUpdate &&
+            !launcherLifetime.IsCancellationRequested)
+            DispatcherQueue.TryEnqueue(() => _ = CheckLauncherUpdateAsync());
     }
 
-    private void UpdateProgressIndicator()
+    private void UpdateUi()
     {
-        var busy = serverMaintenance || stopping || (session is not null && address is null);
+        var busy = state is UiState.Preparing or UiState.Starting or UiState.Stopping or UiState.Updating;
         StatusProgress.IsActive = busy;
         StatusProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        LauncherUpdateButton.IsEnabled = !checkingLauncherUpdate && !launcherLifetime.IsCancellationRequested;
+        UpdateButton.IsEnabled = state == UiState.Ready && serverInstalled;
+        RetryPrepareButton.Visibility = state == UiState.Ready && !serverInstalled
+            ? Visibility.Visible : Visibility.Collapsed;
+        StartButton.IsEnabled = state == UiState.Ready && serverInstalled;
+        StartButton.Content = preparation.Failed ? "重试启动" : "启动 Server";
+        StopButton.IsEnabled = session is not null && (state is UiState.Running or UiState.Starting);
+        StopButton.Content = "停止 Server";
+        MonitorButton.IsEnabled = state == UiState.Running && connectedServer is not null;
     }
 
-    private async void OnStart(object sender, RoutedEventArgs e) => await RunAsync();
-
-    private async Task RunAsync()
+    private async void OnStart(object sender, RoutedEventArgs e)
     {
-        if (session is not null || serverMaintenance || !serverInstalled)
-            return;
-        var directory = ManagedServer.DirectoryPath;
-
-        using var currentSession = new CancellationTokenSource();
-        session = currentSession;
-        var cancellation = currentSession.Token;
-        UpdateStartButton();
-        MonitorButton.IsEnabled = false;
-        loggedPhase = null;
-        preparation.Reset();
-        logSource = null;
-        ShowPreparation();
-        AddressText.Text = "";
-        StatusText.Text = "正在查找本机 PDF2zh Server…";
-
-        FileStream? lease = null;
         try
         {
-            var discovered = await ServerDiscovery.DiscoverAsync(directory, cancellation);
-            if (discovered is null)
-            {
-                lease = ManagedServer.AcquireLock();
-                StatusText.Text = "正在启动 Server…";
-                server = ServerProcessLauncher.Start(directory, QueueLog);
-                logSource = server;
-                StopButton.Content = "停止 Server";
-                StopButton.IsEnabled = true;
-            }
-            else
-            {
-                AppendLog($"已连接现有 Server。{discovered.Value.Address}");
-                ShowServer(discovered.Value);
-            }
-
-            while (true)
-            {
-                if (stopping)
-                {
-                    await Task.Delay(200, cancellation);
-                    continue;
-                }
-
-                if (server is { HasExited: true } exited)
-                {
-                    var exitCode = exited.ExitCode;
-                    await exited.WaitForExitAsync(cancellation);
-                    cancellation.ThrowIfCancellationRequested();
-                    if (stopping)
-                        continue;
-                    exited.Dispose();
-                    server = null;
-                    lease?.Dispose();
-                    lease = null;
-                    // An orphaned Server can continue listening after its wrapper exits.
-                    if (await ServerDiscovery.DiscoverAsync(directory, cancellation) is null)
-                    {
-                        preparation.SetFailed(!preparation.IsCompleted("server"));
-                        ShowPreparation();
-                        StatusText.Text = $"Server 已退出（退出码 {exitCode}）。可查看日志后重试。";
-                        break;
-                    }
-                }
-
-                var current = await ServerDiscovery.DiscoverAsync(directory, cancellation);
-                cancellation.ThrowIfCancellationRequested();
-                if (stopping)
-                    continue;
-                if (current is not null)
-                    ShowServer(current.Value);
-                else if (address is not null)
-                {
-                    address = null;
-                    connectedServer = null;
-                    AddressText.Text = "";
-                    MonitorButton.IsEnabled = false;
-                    UpdateProgressIndicator();
-                    StatusText.Text = "正在重新连接 Server…";
-                }
-
-                // An external server can disappear while this window is open.
-                if (server is null && current is null)
-                {
-                    StatusText.Text = "Server 已断开。点击「启动 Server」重新连接。";
-                    break;
-                }
-                await Task.Delay(1000, cancellation);
-            }
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        {
-            // StopServerAsync has already waited for the targeted processes.
+            await StartServerAsync();
         }
         catch (Exception ex)
         {
-            preparation.SetFailed(true);
+            LogError("启动 Server 失败", ex);
+            preparation.MarkFailed();
             ShowPreparation();
-            AppendLog(ex.Message);
             StatusText.Text = "启动失败。可查看日志后重试。";
-        }
-        finally
-        {
-            server?.Dispose();
-            lease?.Dispose();
-            server = null;
-            address = null;
-            connectedServer = null;
-            session = null;
-            AddressText.Text = "";
-            UpdateStartButton();
-            MonitorButton.IsEnabled = false;
-            StopButton.IsEnabled = false;
-            if (pendingLauncherUpdate is not null)
-                DispatcherQueue.TryEnqueue(() => _ = CheckLauncherUpdateAsync());
+            if (session is not null)
+                await CleanupSessionAsync(session);
+            if (state is UiState.Starting or UiState.Stopping)
+                ApplyState(UiState.Ready);
         }
     }
 
-    private void ShowServer(ServerEndpoint result)
+    private async Task StartServerAsync()
     {
-        connectedServer = result;
-        address = result.Address;
-        if (server is not null && result.IsBundled && preparation.TryMarkServerStarted())
+        if (state != UiState.Ready || !serverInstalled)
+            return;
+        preparation.Reset();
+        ShowPreparation();
+        connectedServer = null;
+        AddressText.Text = "";
+        var cancellation = new CancellationTokenSource();
+        var newSession = new ServerSession(
+            ManagedServer.DirectoryPath,
+            action => DispatcherQueue.TryEnqueue(() => action()),
+            QueueLog,
+            ApplyEndpoint,
+            OnServerLost,
+            OnManagedServerExited,
+            message => launcherLog.Write(message));
+        session = newSession;
+        startCancellation = cancellation;
+        ApplyState(UiState.Starting);
+        StatusText.Text = "正在查找本机 PDF2zh Server…";
+        try
         {
-            ShowPreparation();
+            var started = await newSession.StartAsync(cancellation.Token);
+            if (!started || !ReferenceEquals(session, newSession))
+            {
+                if (!cancellation.IsCancellationRequested && ReferenceEquals(session, newSession))
+                {
+                    preparation.MarkFailed(!preparation.IsCompleted("server"));
+                    ShowPreparation();
+                    StatusText.Text = "Server 未能启动，请查看日志后重试。";
+                }
+                await CleanupSessionAsync(newSession);
+                if (state == UiState.Starting)
+                    ApplyState(UiState.Ready);
+                return;
+            }
+            ApplyState(UiState.Running);
+            if (newSession.Endpoint is { } endpoint)
+                ApplyEndpoint(endpoint);
+            else if (connectedServer is null)
+                StatusText.Text = "正在等待 Server 就绪…";
         }
-        StopButton.Content = server is not null || result.IsBundled ? "停止 Server" : "断开连接";
-        StopButton.IsEnabled = !stopping;
-        AddressText.Text = result.Address.AbsoluteUri;
-        MonitorButton.IsEnabled = true;
-        UpdateProgressIndicator();
-        StatusText.Text = (result.Phase ?? (server is null ? null : loggedPhase)) switch
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            await CleanupSessionAsync(newSession);
+            if (state == UiState.Starting)
+                ApplyState(UiState.Ready);
+        }
+        catch (Exception ex)
+        {
+            LogError("启动 Server 失败", ex);
+            preparation.MarkFailed();
+            ShowPreparation();
+            StatusText.Text = "启动失败。可查看日志后重试。";
+            await CleanupSessionAsync(newSession);
+            if (state == UiState.Starting)
+                ApplyState(UiState.Ready);
+        }
+        finally
+        {
+            if (ReferenceEquals(startCancellation, cancellation))
+                startCancellation = null;
+            cancellation.Dispose();
+        }
+    }
+
+    private async Task CleanupSessionAsync(ServerSession target)
+    {
+        try
+        {
+            await target.StopAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            LogError("清理 Server 进程失败", ex);
+        }
+        if (ReferenceEquals(session, target))
+            session = null;
+        try { target.Dispose(); }
+        catch (Exception ex) { LogError("释放 Server 会话失败", ex); }
+        connectedServer = null;
+        AddressText.Text = "";
+    }
+
+    private void ApplyEndpoint(ServerEndpoint endpoint)
+    {
+        if (state is not (UiState.Starting or UiState.Running))
+            return;
+        connectedServer = endpoint;
+        if (session is { IsManaged: true } && endpoint.IsBundled && preparation.TryMarkServerStarted())
+            ShowPreparation();
+        AddressText.Text = endpoint.Address.AbsoluteUri;
+        StatusText.Text = endpoint.Phase switch
         {
             "pending" => "Server 已连接，正在启动资源检查…",
             "engine" => "正在创建或检查默认翻译引擎环境…",
             "assets" => "正在检查或下载模型和字体…",
             "ready" => "Server 和默认翻译资源已就绪。",
-            "failed" => server is null
+            "failed" => session is { IsManaged: false }
                 ? "预热失败。请在原启动窗口查看日志；首个翻译任务会重试。"
                 : "预热失败。请查看日志，或停止后重新启动。首个翻译任务也会重试。",
             "cancelled" => "资源准备已取消。",
             _ => "Server 已连接。",
         };
+        if (state == UiState.Starting)
+            ApplyState(UiState.Running);
+        else if (state == UiState.Running)
+            UpdateUi();
     }
 
-    private void QueueLog(Process source, string? line)
+    private void OnServerLost()
     {
-        if (string.IsNullOrWhiteSpace(line))
+        if (state is not (UiState.Running or UiState.Starting))
             return;
-
-        _ = DispatcherQueue.TryEnqueue(() =>
+        connectedServer = null;
+        AddressText.Text = "";
+        if (session is null)
+            return;
+        if (!session.IsManaged)
         {
-            if (logSource != source)
-                return;
-            if (preparation.TryApplyStageLine(line, out var stageLabel, out var status))
-            {
-                if (stageLabel is not null && status == "running")
-                    StatusText.Text = $"正在准备：{stageLabel}…";
-                ShowPreparation();
-                return;
-            }
-            if (StartupPreparation.TryReadError(line, out var error))
-            {
-                preparation.SetFailed(true);
-                ShowPreparation();
-                UpdateStartButton();
-                AppendLog(error);
-                return;
-            }
-
-            AppendLog(line);
-            if (line.Contains("BabelDOC resources are ready", StringComparison.Ordinal) ||
-                line.Contains("BabelDOC 资源已就绪", StringComparison.Ordinal))
-                loggedPhase = "ready";
-        });
+            var lost = session;
+            session = null;
+            lost.Dispose();
+            ApplyState(UiState.Ready);
+            StatusText.Text = "Server 已断开。点击「启动 Server」重新连接。";
+        }
+        else
+        {
+            UpdateUi();
+            StatusText.Text = "正在重新连接 Server…";
+        }
     }
 
-    private void ShowPreparation()
+    private void OnManagedServerExited(int exitCode)
     {
-        PreparationText.Text = preparation.FormatSummary();
+        if (state is UiState.Stopping or UiState.Preparing or UiState.Updating)
+            return;
+        if (session is null)
+            return;
+        preparation.MarkFailed(!preparation.IsCompleted("server"));
+        ShowPreparation();
+        connectedServer = null;
+        AddressText.Text = "";
+        var exited = session;
+        session = null;
+        exited.Dispose();
+        if (state is UiState.Running or UiState.Starting)
+            ApplyState(UiState.Ready);
+        StatusText.Text = $"Server 已退出（退出码 {exitCode}）。可查看日志后重试。";
+    }
+
+    private async void OnStop(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await StopServerAsync();
+        }
+        catch (Exception ex)
+        {
+            LogError("停止 Server 失败", ex);
+        }
+    }
+
+    private async Task StopServerAsync()
+    {
+        if (state is not (UiState.Running or UiState.Starting) || session is null)
+            return;
+        var previousState = state;
+        var target = session;
+        ApplyState(UiState.Stopping);
+        StatusText.Text = "正在停止 Server…";
+        startCancellation?.Cancel();
+        try
+        {
+            await target.StopAsync(CancellationToken.None);
+            if (ReferenceEquals(session, target))
+                session = null;
+            target.Dispose();
+            connectedServer = null;
+            AddressText.Text = "";
+            StatusText.Text = "Server 已停止。";
+            ApplyState(UiState.Ready);
+        }
+        catch (Exception ex)
+        {
+            LogError("停止 Server 失败", ex);
+            StatusText.Text = "停止失败，请查看日志。";
+            if (session is not null)
+                ApplyState(previousState);
+            else
+                ApplyState(UiState.Ready);
+        }
     }
 
     private bool TrayActionEnabled(LauncherTray.Action action) => action switch
     {
-        LauncherTray.Action.Monitor => address is not null,
-        LauncherTray.Action.Stop => session is not null && !stopping,
+        LauncherTray.Action.Monitor => state == UiState.Running && connectedServer is not null,
+        LauncherTray.Action.Stop => session is not null && (state is UiState.Running or UiState.Starting),
         _ => true,
     };
 
-    private async void HandleTrayCommand(LauncherTray.Action action)
+    private void HandleTrayCommand(LauncherTray.Action action)
     {
         switch (action)
         {
@@ -519,13 +598,25 @@ public partial class MainWindow : Window
                 OpenMonitor();
                 break;
             case LauncherTray.Action.Stop:
-                await StopServerAsync();
+                _ = StopFromTrayAsync();
                 break;
             case LauncherTray.Action.Exit:
                 ShowLauncherWindow();
                 exitFromTray = true;
                 Close();
                 break;
+        }
+    }
+
+    private async Task StopFromTrayAsync()
+    {
+        try
+        {
+            await StopServerAsync();
+        }
+        catch (Exception ex)
+        {
+            LogError("托盘停止 Server 失败", ex);
         }
     }
 
@@ -538,25 +629,38 @@ public partial class MainWindow : Window
         Activate();
     }
 
-    private void AppendLog(string line)
+    private void AppendLog(string? line)
     {
-        const int maxCharacters = 100_000;
-        var previous = LogText.Text;
-        if (previous.Length + line.Length > maxCharacters)
-        {
-            previous = previous[Math.Max(0, previous.Length - maxCharacters / 2)..];
-            if (line.Length > maxCharacters / 2)
-                line = line[^(maxCharacters / 2)..];
-        }
+        if (string.IsNullOrWhiteSpace(line))
+            return;
+        pendingLogLines.Add(line);
+        launcherLog.Write(line);
+    }
 
+    private void LogError(string context, Exception exception)
+    {
+        var message = $"{context}：{exception}";
+        pendingLogLines.Add(message);
+        launcherLog.Write(message);
+    }
+
+    private void FlushLogBuffer()
+    {
+        if (pendingLogLines.Count == 0)
+            return;
+        var appended = string.Join(Environment.NewLine, pendingLogLines) + Environment.NewLine;
+        pendingLogLines.Clear();
+        var combined = LogText.Text + appended;
+        if (combined.Length > LauncherConfig.MaxLogCharacters)
+            combined = combined[^LauncherConfig.MaxLogCharacters..];
         logScrollViewer ??= FindLogScrollViewer(LogText);
         var follow = logScrollViewer is null ||
                      logScrollViewer.ScrollableHeight - logScrollViewer.VerticalOffset < 20;
-        LogText.Text = previous + line + Environment.NewLine;
+        LogText.Text = combined;
         if (follow && !logScrollQueued)
         {
             logScrollQueued = true;
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
             {
                 logScrollQueued = false;
                 logScrollViewer ??= FindLogScrollViewer(LogText);
@@ -577,77 +681,70 @@ public partial class MainWindow : Window
         return null;
     }
 
-    private async void OnStop(object sender, RoutedEventArgs e) => await StopServerAsync();
-
-    private async Task<bool> StopServerAsync()
+    private void QueueLog(Process source, string? line)
     {
-        if (stopping)
-            return false;
-
-        var wrapper = server;
-        var endpoint = connectedServer;
-        if (wrapper is null && endpoint is not { IsBundled: true })
+        if (string.IsNullOrWhiteSpace(line))
+            return;
+        _ = DispatcherQueue.TryEnqueue(() =>
         {
-            StatusText.Text = "已断开 Server 连接。";
-            session?.Cancel();
-            return true;
-        }
+            if (closed)
+                return;
+            if (StartupProtocol.TryParse(line, out var startupEvent))
+            {
+                switch (startupEvent.Kind)
+                {
+                    case StartupEventKind.Stage:
+                        HandleStageEvent(startupEvent.Stage ?? "", startupEvent.Status ?? "");
+                        break;
+                    case StartupEventKind.Error:
+                        HandleStartupError(startupEvent.Message ?? "Server 启动脚本报告了错误。");
+                        break;
+                    case StartupEventKind.Log:
+                        AppendLog(startupEvent.Message);
+                        break;
+                }
+                return;
+            }
+            AppendLog(line);
+        });
+    }
 
-        stopping = true;
-        UpdateProgressIndicator();
-        StopButton.IsEnabled = false;
-        StatusText.Text = "正在停止 Server…";
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        try
-        {
-            // Obtain the real listener even when only the PowerShell/Conda wrapper was tracked.
-            using var listener = endpoint is { IsBundled: true } managed
-                ? ServerListener.Open(managed.Address.Port)
-                : null;
-            if (listener is null && wrapper is null)
-                throw new InvalidOperationException("无法确认内置 Server 的监听进程，请刷新连接后重试。");
+    private void HandleStageEvent(string stage, string status)
+    {
+        if (!preparation.ApplyStage(stage, status))
+            return;
+        launcherLog.Write($"stage {stage} {status}");
+        if (status == "running" && StartupPreparation.TryGetLabel(stage, out var label))
+            StatusText.Text = $"正在准备：{label}…";
+        ShowPreparation();
+    }
 
-            if (listener is { HasExited: false })
-                listener.Kill(entireProcessTree: true);
-            if (wrapper is { HasExited: false })
-                wrapper.Kill(entireProcessTree: true);
+    private void HandleStartupError(string message)
+    {
+        preparation.MarkFailed();
+        ShowPreparation();
+        UpdateUi();
+        LogError("Server 启动脚本", new InvalidOperationException(message));
+    }
 
-            if (listener is not null)
-                await listener.WaitForExitAsync(timeout.Token);
-            if (wrapper is not null)
-                await wrapper.WaitForExitAsync(timeout.Token);
-
-            StatusText.Text = "Server 已停止。";
-            session?.Cancel();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            AppendLog(ex is OperationCanceledException ? "等待 Server 进程退出超时。" : ex.Message);
-            StatusText.Text = "停止失败，请查看日志。";
-            StopButton.IsEnabled = true;
-            return false;
-        }
-        finally
-        {
-            stopping = false;
-            UpdateProgressIndicator();
-        }
+    private void ShowPreparation()
+    {
+        PreparationText.Text = preparation.FormatSummary();
     }
 
     private void OnMonitor(object sender, RoutedEventArgs e) => OpenMonitor();
 
     private void OpenMonitor()
     {
-        if (address is null)
+        if (state != UiState.Running || connectedServer is not { } endpoint)
             return;
         try
         {
-            Process.Start(new ProcessStartInfo(address.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+            Process.Start(new ProcessStartInfo(endpoint.Address.AbsoluteUri) { UseShellExecute = true })?.Dispose();
         }
         catch (Win32Exception ex)
         {
-            AppendLog(ex.Message);
+            LogError("打开翻译监控失败", ex);
         }
     }
 
@@ -657,20 +754,20 @@ public partial class MainWindow : Window
             return;
         var requestedExit = exitFromTray;
         exitFromTray = false;
-        if (!requestedExit && tray?.Available == true && !closePromptOpen &&
-            (session is not null || serverMaintenance))
+        var busy = state is UiState.Preparing or UiState.Starting or UiState.Stopping or UiState.Updating;
+        if (!requestedExit && tray?.Available == true && !closePromptOpen && (session is not null || busy))
         {
             e.Cancel = true;
             AppWindow.Hide();
             return;
         }
-        if (serverMaintenance || stopping || closePromptOpen)
+        if (busy || closePromptOpen)
         {
             e.Cancel = true;
             return;
         }
 
-        if (server is { HasExited: false })
+        if (session is { IsManaged: true })
         {
             e.Cancel = true;
             closePromptOpen = true;
@@ -691,6 +788,10 @@ public partial class MainWindow : Window
                     Close();
                 }
             }
+            catch (Exception ex)
+            {
+                LogError("关闭前停止 Server 失败", ex);
+            }
             finally
             {
                 closePromptOpen = false;
@@ -698,6 +799,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        session?.Cancel();
+        if (session is { } external)
+        {
+            session = null;
+            external.Dispose();
+        }
+        launcherLifetime.Cancel();
     }
 }
