@@ -11,7 +11,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Pdf2zh.Launcher</AssemblyName>
-    <DefaultItemExcludes>$(DefaultItemExcludes);publish/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);publish/**;artifacts/**;bin/**;obj/**;.dotnet8/**;.tmp/**;.nuget-packages/**;.dotnet-home/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <None Remove="Assets\Launcher.ico;Assets\Launcher.png" />
