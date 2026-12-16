@@ -1,0 +1,13 @@
+{
+  "tag": "runtime-win-x64-v1",
+  "files": [
+    {
+      "name": "RuntimeBundle.tar.gz",
+      "sha256": "0a84bf5a2b9a6b764069c7962b38cb620b687645bcd8461a2cc0834dc7b6040f"
+    },
+    {
+      "name": "pypdf-7.4.0-py3-none-any.whl",
+      "sha256": "3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
+    }
+  ]
+}

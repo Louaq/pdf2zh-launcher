@@ -1,0 +1,106 @@
+name: Release Windows portable launcher
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+
+concurrency:
+  group: portable-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: windows-2025
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Fetch and verify runtime inputs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $runtime = Get-Content -LiteralPath runtime-assets.json -Raw | ConvertFrom-Json
+          foreach ($asset in $runtime.files) {
+            gh release download $runtime.tag --repo $env:GITHUB_REPOSITORY --pattern $asset.name --dir .
+            if ($LASTEXITCODE -ne 0) { throw "Could not download $($asset.name)." }
+
+            $actual = (Get-FileHash -LiteralPath $asset.name -Algorithm SHA256).Hash
+            if ($actual -ine $asset.sha256) { throw "SHA-256 mismatch for $($asset.name)." }
+          }
+
+      - name: Build and package portable ZIP
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw "Expected a release tag like v0.1.0."
+          }
+
+          $portable = Join-Path $env:RUNNER_TEMP 'pdf2zh-portable'
+          dotnet publish .\Pdf2zh.Launcher.csproj -c Release -r win-x64 --self-contained true -o $portable
+          if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed.' }
+
+          $required = @(
+            'Pdf2zh.Launcher.exe', 'Pdf2zh.Launcher.pri', 'App.xbf', 'MainWindow.xbf',
+            'coreclr.dll', 'Microsoft.UI.Xaml.dll', 'server/server.py', 'Start-Pdf2zhServer.ps1'
+          )
+          $required += (Get-Content -LiteralPath runtime-assets.json -Raw | ConvertFrom-Json).files.name
+          foreach ($path in $required) {
+            if (-not (Test-Path -LiteralPath (Join-Path $portable $path) -PathType Leaf)) {
+              throw "Portable package is missing $path."
+            }
+          }
+          Copy-Item -LiteralPath LICENSE -Destination $portable
+
+          $name = "Pdf2zh-Launcher-$tag-win-x64-portable.zip"
+          $zip = Join-Path $env:RUNNER_TEMP $name
+          tar.exe -a -cf $zip -C $portable .
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create the portable ZIP.' }
+
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
+          "PORTABLE_ZIP=$zip" >> $env:GITHUB_ENV
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $zip = $env:PORTABLE_ZIP
+          $release = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft,assets 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --draft --generate-notes --title "PDF2zh Launcher $tag"
+            if ($LASTEXITCODE -ne 0) { throw "Could not create release $tag." }
+            $release = '{"isDraft":true,"assets":[]}'
+          }
+          $release = $release | ConvertFrom-Json
+          $assetNames = @($release.assets | ForEach-Object { $_.name })
+          if (-not $release.isDraft) {
+            foreach ($asset in @($zip, "$zip.sha256")) {
+              if ((Split-Path -Leaf $asset) -notin $assetNames) {
+                throw "Release $tag is already public and is missing an expected asset."
+              }
+            }
+            Write-Output "Release $tag was already published."
+            exit 0
+          }
+
+          # Re-upload the pair together if a draft remains from a previous attempt.
+          gh release upload $tag $zip "$zip.sha256" --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not upload assets for $tag." }
+          gh release edit $tag --repo $env:GITHUB_REPOSITORY --draft=false
+          if ($LASTEXITCODE -ne 0) { throw "Could not publish release $tag." }

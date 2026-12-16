@@ -1,0 +1,267 @@
+using System.IO;
+using System.IO.Compression;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Pdf2zh.Launcher;
+
+internal static class ManagedServer
+{
+    private const string Repository = "guaguastandup/zotero-pdf2zh";
+    private const string ReleaseApi = "https://api.github.com/repos/" + Repository + "/releases/latest";
+    private const int MaxArchiveBytes = 64 * 1024 * 1024;
+
+    private static readonly string LauncherDirectory = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+    private static readonly string LegacyDataDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pdf2zh.Launcher");
+
+    private static readonly HashSet<string> RootFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "server.py", "requirements.txt", "manage_packages.py", "update_packages.py",
+        "index.html", "favicon.svg", "bo.mp3", "notice.json",
+    };
+
+    private static readonly string[] MigratedSettings =
+    {
+        "config/config.json", "config/config.toml", "config/venv.json",
+        "config/server_prefs.json", "launcher-port.txt",
+    };
+
+    private static readonly HttpClient Http = new()
+    {
+        Timeout = TimeSpan.FromSeconds(40),
+        MaxResponseContentBufferSize = MaxArchiveBytes,
+        DefaultRequestHeaders = { { "User-Agent", "Pdf2zh-Windows-Launcher" } },
+    };
+
+    internal static string DirectoryPath => Path.Combine(LauncherDirectory, "server");
+    internal static Version? InstalledVersion => ReadVersion(Path.Combine(DirectoryPath, "server.py"));
+
+    internal static FileStream AcquireLock()
+    {
+        try
+        {
+            return new FileStream(Path.Combine(LauncherDirectory, "server.lock"), FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException ex)
+        {
+            throw new IOException("另一个启动器正在使用或更新内置 Server。", ex);
+        }
+    }
+
+    internal static void EnsureInstalled()
+    {
+        if (InstalledVersion is null ||
+            !File.Exists(Path.Combine(DirectoryPath, "requirements.txt")) ||
+            !File.Exists(Path.Combine(DirectoryPath, "utils", "config.py")) ||
+            !File.Exists(Path.Combine(DirectoryPath, "config", "venv.json.example")))
+            throw new InvalidOperationException("启动器旁缺少完整的 server 目录。请完整解压发布包。");
+
+        var marker = Path.Combine(DirectoryPath, ".launcher-settings-imported");
+        if (File.Exists(marker))
+            return;
+
+        using var lease = AcquireLock();
+        if (!File.Exists(marker))
+        {
+            ImportPreviousSettings();
+            using var imported = File.Create(marker);
+        }
+    }
+
+    internal static async Task<string> UpdateAsync(Action<string> progress)
+    {
+        using var lease = AcquireLock();
+        var installed = InstalledVersion ?? throw new InvalidOperationException("内置 Server 尚未安装。");
+        progress("正在检查 GitHub 正式发布版本…");
+        using var release = JsonDocument.Parse(await Http.GetStringAsync(ReleaseApi).ConfigureAwait(false));
+        var tag = release.RootElement.GetProperty("tag_name").GetString() ?? "";
+        if (!Regex.IsMatch(tag, @"^v?\d+\.\d+\.\d+$") || !Version.TryParse(tag.TrimStart('v'), out var latest))
+            throw new InvalidDataException("无法识别上游正式版本号。");
+        if (latest <= installed)
+            return $"内置 Server {installed} 已是最新版本。";
+
+        var asset = release.RootElement.GetProperty("assets").EnumerateArray()
+            .FirstOrDefault(item => item.GetProperty("name").GetString() == "server.zip");
+        if (asset.ValueKind == JsonValueKind.Undefined)
+            throw new InvalidDataException($"上游版本 {latest} 未发布 server.zip。");
+        var digest = asset.TryGetProperty("digest", out var value) ? value.GetString() : null;
+
+        progress($"正在下载 Server {latest}…");
+        byte[] bytes;
+        try
+        {
+            bytes = await Http.GetByteArrayAsync(
+                $"https://github.com/{Repository}/releases/download/{tag}/server.zip").ConfigureAwait(false);
+        }
+        catch (HttpRequestException)
+        {
+            progress("发布附件下载失败，正在尝试同一版本的仓库备用包…");
+            bytes = await Http.GetByteArrayAsync(
+                $"https://raw.githubusercontent.com/{Repository}/{tag}/server.zip").ConfigureAwait(false);
+        }
+
+        if (digest?.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) == true &&
+            !string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), digest[7..], StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("下载的 Server 压缩包校验失败。");
+
+        progress($"正在同步 Server {latest} 的程序文件…");
+        using var archive = new MemoryStream(bytes, writable: false);
+        ApplyArchive(archive, latest);
+        return $"内置 Server 已从 {installed} 更新到 {latest}。";
+    }
+
+    private static Version? ReadVersion(string path)
+    {
+        if (!File.Exists(path))
+            return null;
+        var match = Regex.Match(File.ReadAllText(path), @"(?m)^__version__\s*=\s*[""'](\d+\.\d+\.\d+)[""']");
+        return Version.TryParse(match.Groups[1].Value, out var version) ? version : null;
+    }
+
+    private static bool IsProgramFile(string relative)
+    {
+        var parts = relative.Split('/');
+        if (parts.Any(part => part.Length == 0 || part is "." or ".." ||
+                              part.EndsWith('.') || part.EndsWith(' ') ||
+                              part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
+            return false;
+        return parts.Length == 1 ? RootFiles.Contains(relative) :
+               parts[0] == "utils" ? relative.EndsWith(".py", StringComparison.OrdinalIgnoreCase) &&
+                                    !parts.Contains("__pycache__") :
+               parts[0] == "config" && parts.Length == 2 &&
+                   relative.EndsWith(".example", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void ApplyArchive(Stream source, Version expected)
+    {
+        var staging = Path.Combine(LauncherDirectory, "server-stage-" + Guid.NewGuid().ToString("N"));
+        var content = Path.Combine(staging, "content");
+        var backups = Path.Combine(staging, "backup");
+        var replaced = new List<(string Destination, string? Backup)>();
+        var keepBackup = false;
+        Directory.CreateDirectory(content);
+
+        try
+        {
+            using (var archive = new ZipArchive(source, ZipArchiveMode.Read, leaveOpen: true))
+            {
+                var rootEntry = archive.Entries.FirstOrDefault(entry => entry.FullName == "server.py") ??
+                    archive.Entries.FirstOrDefault(entry => entry.FullName == "server/server.py") ??
+                    throw new InvalidDataException("Server 压缩包中缺少 server.py。");
+                var prefix = rootEntry.FullName[..^"server.py".Length];
+                long totalSize = 0;
+                foreach (var entry in archive.Entries)
+                {
+                    if (!entry.FullName.StartsWith(prefix, StringComparison.Ordinal))
+                        continue;
+                    var relative = entry.FullName[prefix.Length..];
+                    if (!IsProgramFile(relative))
+                        continue;
+                    totalSize += entry.Length;
+                    if (totalSize > MaxArchiveBytes)
+                        throw new InvalidDataException("Server 程序文件超过大小限制。");
+                    var destination = Path.Combine(content, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                    entry.ExtractToFile(destination);
+                }
+            }
+
+            var version = ReadVersion(Path.Combine(content, "server.py"));
+            if (version is null || version != expected ||
+                !File.Exists(Path.Combine(content, "requirements.txt")) ||
+                !File.Exists(Path.Combine(content, "utils", "config.py")) ||
+                !File.Exists(Path.Combine(content, "config", "venv.json.example")))
+                throw new InvalidDataException("Server 压缩包版本不匹配或缺少必需文件。");
+
+            var files = Directory.EnumerateFiles(content, "*", SearchOption.AllDirectories)
+                .OrderBy(file => Path.GetFileName(file).Equals("server.py", StringComparison.OrdinalIgnoreCase));
+            foreach (var file in files)
+            {
+                var relative = Path.GetRelativePath(content, file);
+                var destination = Path.Combine(DirectoryPath, relative);
+                EnsureOrdinaryPath(destination);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                if (File.Exists(destination))
+                {
+                    var backup = Path.Combine(backups, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+                    File.Replace(file, destination, backup);
+                    replaced.Add((destination, backup));
+                }
+                else
+                {
+                    File.Move(file, destination);
+                    replaced.Add((destination, null));
+                }
+            }
+        }
+        catch (Exception updateError)
+        {
+            try
+            {
+                foreach (var (destination, backup) in Enumerable.Reverse(replaced))
+                {
+                    if (backup is null)
+                        File.Delete(destination);
+                    else
+                        File.Move(backup, destination, overwrite: true);
+                }
+            }
+            catch (Exception rollbackError)
+            {
+                keepBackup = true;
+                throw new IOException($"无法恢复部分 Server 文件。备份保存在 {backups}。",
+                    new AggregateException(updateError, rollbackError));
+            }
+            throw;
+        }
+        finally
+        {
+            if (!keepBackup)
+            {
+                try { Directory.Delete(staging, recursive: true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    private static void ImportPreviousSettings()
+    {
+        var previous = Path.Combine(LegacyDataDirectory, "server");
+        if (!File.Exists(Path.Combine(previous, "server.py")))
+        {
+            var settings = Path.Combine(LegacyDataDirectory, "server-directory.txt");
+            if (!File.Exists(settings))
+                return;
+            previous = File.ReadAllText(settings).Trim();
+            if (!Path.IsPathFullyQualified(previous) || !File.Exists(Path.Combine(previous, "server.py")))
+                return;
+        }
+
+        foreach (var relative in MigratedSettings)
+        {
+            var original = Path.Combine(previous, relative);
+            var destination = Path.Combine(DirectoryPath, relative);
+            if (!File.Exists(original) || File.Exists(destination))
+                continue;
+            EnsureOrdinaryPath(destination);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(original, destination);
+        }
+    }
+
+    private static void EnsureOrdinaryPath(string destination)
+    {
+        for (var path = destination; path is not null && path != LauncherDirectory; path = Path.GetDirectoryName(path))
+        {
+            if ((File.Exists(path) || Directory.Exists(path)) &&
+                (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException($"更新目录包含重解析点，无法覆盖 {path}。");
+        }
+    }
+}

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Pdf2zh.Launcher</AssemblyName>
+    <DefaultItemExcludes>$(DefaultItemExcludes);publish/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <None Update="RuntimeBundle.tar.gz;pypdf-7.4.0-py3-none-any.whl"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Start-Pdf2zhServer.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- Unpackaged WinUI builds do not automatically publish the application PRI and XBF files. -->
+  <Target Name="PublishLauncherXamlResources" AfterTargets="Publish">
+    <ItemGroup>
+      <LauncherXamlResource Include="$(TargetDir)$(AssemblyName).pri;$(TargetDir)App.xbf;$(TargetDir)MainWindow.xbf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LauncherXamlResource)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="StageServerInBuild" AfterTargets="Build"
+          Condition="!Exists('$(TargetDir)server/server.py')">
+    <Unzip SourceFiles="$(MSBuildProjectDirectory)/ServerBundle.zip" DestinationFolder="$(TargetDir)server" />
+  </Target>
+  <Target Name="StageServerInPublish" AfterTargets="Publish"
+          Condition="!Exists('$(PublishDir)server/server.py')">
+    <Unzip SourceFiles="$(MSBuildProjectDirectory)/ServerBundle.zip" DestinationFolder="$(PublishDir)server" />
+  </Target>
+</Project>

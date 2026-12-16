@@ -1,0 +1,159 @@
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$env:PYTHONUTF8 = '1'
+$env:PYTHONNOUSERSITE = '1'
+Remove-Item Env:PYTHONHOME, Env:PYTHONPATH -ErrorAction SilentlyContinue
+
+function Get-BundledEnvironmentFiles {
+    @{
+        Archive = Join-Path $PSScriptRoot 'RuntimeBundle.tar.gz'
+        Wheel = Join-Path $PSScriptRoot 'pypdf-7.4.0-py3-none-any.whl'
+    }
+}
+
+function Read-RequirementsState($output, $exitCode) {
+    $state = $null
+    foreach ($line in $output) {
+        if ($line -match '^PDF2ZH_REQUIREMENTS=(ready|version-mismatch|unavailable)$') {
+            $state = $Matches[1]
+        } else {
+            [Console]::WriteLine($line)
+        }
+    }
+    if ($exitCode -ne 0 -or -not $state) {
+        throw 'Could not check the Server dependencies in the selected Python environment.'
+    }
+    return $state
+}
+
+function Get-RequirementsProbe {
+    $check = @"
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+
+def check_requirements():
+    try:
+        import flask, pymupdf, toml
+        from packaging.requirements import Requirement
+        from pypdf import PdfReader
+    except (ImportError, OSError) as error:
+        print(f"Cannot import a Server dependency: {error}")
+        return "unavailable"
+
+    state = "ready"
+    for line in Path("requirements.txt").read_text(encoding="utf-8-sig").splitlines():
+        line = line.partition("#")[0].strip()
+        if not line:
+            continue
+        requirement = Requirement(line)
+        if requirement.marker and not requirement.marker.evaluate():
+            continue
+        try:
+            installed = version(requirement.name)
+        except PackageNotFoundError:
+            print(f"Server dependency is missing: {requirement}.")
+            return "unavailable"
+        if not requirement.specifier.contains(installed, prereleases=True):
+            print(f"Server declares {requirement}; the selected Conda environment has {installed}.")
+            state = "version-mismatch"
+    return state
+
+print("PDF2ZH_REQUIREMENTS=" + check_requirements())
+"@
+    # Pass only ASCII source in the argument that Conda forwards through cmd.exe.
+    $encodedCheck = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($check))
+    return "exec(__import__('base64').b64decode('$encodedCheck'))"
+}
+
+function Start-WithBundledEnvironment {
+    $bundle = Get-BundledEnvironmentFiles
+    if (-not (Test-Path -LiteralPath $bundle.Archive -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $bundle.Wheel -PathType Leaf)) {
+        throw 'The bundled runtime files are missing. Extract the complete launcher package.'
+    }
+
+    $runtimeRoot = Join-Path $PSScriptRoot 'runtime'
+    $archive = Get-Item -LiteralPath $bundle.Archive
+    $wheel = Get-Item -LiteralPath $bundle.Wheel
+    # The key changes if the archive changes or the launcher is moved after prefix rewriting.
+    $identity = "$PSScriptRoot|$($archive.Length)|$($archive.LastWriteTimeUtc.Ticks)|$($wheel.Name)"
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $key = ([BitConverter]::ToString($sha.ComputeHash(
+            [System.Text.Encoding]::UTF8.GetBytes($identity)))).Replace('-', '').Substring(0, 12)
+    } finally {
+        $sha.Dispose()
+    }
+
+    $prefix = Join-Path $runtimeRoot $key
+    $ready = Join-Path $prefix '.pdf2zh-runtime-ready'
+    $python = Join-Path $prefix 'python.exe'
+    $unpack = Join-Path $prefix 'Scripts\conda-unpack-script.py'
+    $paths = @($prefix, (Join-Path $prefix 'Library\mingw-w64\bin'),
+        (Join-Path $prefix 'Library\usr\bin'), (Join-Path $prefix 'Library\bin'),
+        (Join-Path $prefix 'Scripts'), (Join-Path $prefix 'bin'))
+    $env:PATH = ($paths -join ';') + ';' + $env:PATH
+    Remove-Item Env:CONDA_EXE, Env:CONDA_PREFIX, Env:CONDA_DEFAULT_ENV, Env:VIRTUAL_ENV -ErrorAction SilentlyContinue
+    $env:CONDA_PREFIX = $prefix
+
+    if (-not (Test-Path -LiteralPath $ready -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $python -PathType Leaf)) {
+        [Console]::WriteLine('[PDF2ZH_SETUP] bundled-runtime')
+        New-Item -ItemType Directory -Path $runtimeRoot -Force | Out-Null
+        if (Test-Path -LiteralPath $prefix) {
+            $partialName = ".incomplete-$key-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+            Rename-Item -LiteralPath $prefix -NewName $partialName
+        }
+        New-Item -ItemType Directory -Path $prefix | Out-Null
+        $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+        & $tar -xf $bundle.Archive -C $prefix
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $unpack -PathType Leaf)) {
+            throw 'Could not extract the bundled Windows Python environment.'
+        }
+        & $python -I -u -X utf8 $unpack
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Could not fix paths in the bundled Python environment.'
+        }
+        & $python -I -u -X utf8 -m pip --isolated install --disable-pip-version-check --no-index --no-deps --prefix $prefix $bundle.Wheel
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Could not install the bundled pypdf wheel.'
+        }
+        New-Item -ItemType File -Path $ready | Out-Null
+    }
+
+    $probe = Get-RequirementsProbe
+    $output = & $python -I -u -X utf8 -c $probe
+    $state = Read-RequirementsState $output $LASTEXITCODE
+    if ($state -eq 'unavailable') {
+        throw 'The installed Server requires a dependency missing from the bundled Python environment.'
+    }
+    if ($state -eq 'version-mismatch') {
+        [Console]::WriteLine('Continuing with the packaged versions. A newer runtime may be required for this Server release.')
+    }
+
+    $warmed = Join-Path $prefix '.pdf2zh-assets-ready'
+    if (-not (Test-Path -LiteralPath $warmed -PathType Leaf)) {
+        [Console]::WriteLine('[PDF2ZH_SETUP] bundled-warmup')
+        & $python -I -u -X utf8 -m babeldoc.main --warmup
+        if ($LASTEXITCODE -eq 0) {
+            New-Item -ItemType File -Path $warmed | Out-Null
+        } else {
+            [Console]::WriteLine('BabelDOC model and font preparation did not finish. Starting Server with the cached assets.')
+        }
+    }
+
+    [Console]::WriteLine('[PDF2ZH_SETUP] server')
+    & $python -E -s -u -X utf8 server.py --reuse-running --update-mode=off --enable_venv=False
+    exit $LASTEXITCODE
+}
+
+try {
+    if (-not (Test-Path -LiteralPath 'server.py' -PathType Leaf) -or
+        -not (Test-Path -LiteralPath 'requirements.txt' -PathType Leaf)) {
+        throw 'Extract the complete launcher package, including its server directory.'
+    }
+    Start-WithBundledEnvironment
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}

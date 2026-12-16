@@ -1,0 +1,39 @@
+# PDF2zh Server Windows 启动器
+
+独立的 Windows x64 WinUI 3 项目，使用 Windows App SDK。发布包在启动器旁的 `server` 目录内提供 Zotero PDF2zh Server 4.3.2 程序文件，现有 Zotero 插件通过原有端口发现和翻译协议连接。
+
+## 使用
+
+1. 运行 `Pdf2zh.Launcher.exe`。发布包已包含 .NET 和 Windows App SDK 运行时，请保留发布目录里的所有文件。
+2. 启动器直接运行可执行文件旁的 `server\server.py`。首次打开时会从上一版的 Server 目录复制缺失的本机配置。请将发布目录放在可写位置。
+3. 点击「启动 / 重试」。启动器直接使用内置 Python 3.12 和 PDF2zh Next。首次启动会在可执行文件旁的 `runtime` 中解包并修正路径，离线安装随包提供的 `pypdf 7.4.0`，之后复用同一运行环境。模型和字体首次准备可能需要联网。
+
+如果 Server 已运行，窗口会连接已有实例。
+
+## 同步上游更新
+
+停止正在运行的 Server 后，点击「同步上游更新」。同步会更新 Server 程序，发布包内的 Python 环境按自己的版本维护。启动器从上游 GitHub 正式发布读取版本和 `server.zip`，确认下载版本后替换程序文件。用户配置、翻译结果、日志和本地环境保存在内置 Server 目录，旧外部目录里的译文也可继续从原路径访问。
+
+## 发布
+
+在项目目录使用 .NET 8 SDK 发布。
+
+```powershell
+dotnet publish .\Pdf2zh.Launcher.csproj -c Release -r win-x64 --self-contained true -o .\publish
+```
+
+Windows x64 自包含发布包位于 `publish`。编译时通过 NuGet 还原 Windows App SDK。发布目录中的 `server`、`Start-Pdf2zhServer.ps1`、`RuntimeBundle.tar.gz`、`pypdf-7.4.0-py3-none-any.whl` 和可执行文件应一起分发。复制到新的安装位置后，启动器会重新解包 runtime。
+
+
+## GitHub 便携版
+
+在 [GitHub Releases](https://github.com/Louaq/pdf2zh-launcher/releases) 下载
+`Pdf2zh-Launcher-v版本-win-x64-portable.zip`，完整解压后运行 `Pdf2zh.Launcher.exe`。
+同一 Release 提供 ZIP 的 SHA-256 文件。
+
+推送 `v主版本.次版本.修订号` 格式的标签后，GitHub Actions 会在 Windows x64 上构建自包含版本并上传 ZIP。
+工作流从 `runtime-assets.json` 指定的运行环境 Release 下载环境包和 wheel，在构建前核对 SHA-256。
+本地从源码构建完整便携版时，也可先从该 Release 下载这两个文件到项目根目录。
+
+更新 Python 环境时，发布一个新的运行环境 Release，并在 `runtime-assets.json` 中同时更新标签和文件校验值。
+启动器版本标签独立于内置 Server 版本。

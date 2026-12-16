@@ -1,0 +1,573 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.Graphics;
+
+namespace Pdf2zh.Launcher;
+
+public partial class MainWindow : Window
+{
+    private static readonly HttpClient Http = new(new HttpClientHandler
+    {
+        UseProxy = false,
+        AllowAutoRedirect = false,
+    }) { Timeout = TimeSpan.FromSeconds(2), MaxResponseContentBufferSize = 16_384 };
+
+    private readonly record struct ServerEndpoint(Uri Address, string? Phase, string? OutputDirectory)
+    {
+        public bool IsBundled => !string.IsNullOrEmpty(OutputDirectory) &&
+            string.Equals(Path.TrimEndingDirectorySeparator(OutputDirectory),
+                Path.Combine(ManagedServer.DirectoryPath, "translated"), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private CancellationTokenSource? session;
+    private Process? server;
+    private Uri? address;
+    private ServerEndpoint? connectedServer;
+    private bool stopping;
+    private bool closeAfterStop;
+    private bool closePromptOpen;
+    private bool logScrollQueued;
+    private ScrollViewer? logScrollViewer;
+    private bool serverMaintenance;
+    private bool serverInstalled;
+    private string? loggedPhase;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        SystemBackdrop = new MicaBackdrop();
+        AppWindow.Resize(new SizeInt32(860, 680));
+        AppWindow.Closing += OnClosing;
+    }
+
+    private async void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        Root.Loaded -= OnLoaded;
+        FolderText.Text = ManagedServer.DirectoryPath;
+        ToolTipService.SetToolTip(FolderText, ManagedServer.DirectoryPath);
+        await PrepareServerAsync();
+    }
+
+    private async Task PrepareServerAsync()
+    {
+        serverMaintenance = true;
+        UpdateStartButton();
+        StatusText.Text = "正在准备内置 Server…";
+        try
+        {
+            await Task.Run(ManagedServer.EnsureInstalled);
+            serverInstalled = true;
+            ShowInstalledVersion();
+            StatusText.Text = "点击「启动 Server」运行内置环境。";
+        }
+        catch (Exception ex)
+        {
+            AppendLog(ex.Message);
+            StatusText.Text = "内置 Server 准备失败，可点击「重试准备」。";
+        }
+        finally
+        {
+            serverMaintenance = false;
+            UpdateStartButton();
+        }
+    }
+
+    private void ShowInstalledVersion()
+    {
+        ServerVersionText.Text = $"内置 Server {ManagedServer.InstalledVersion}";
+    }
+
+    private async void OnUpdateServer(object sender, RoutedEventArgs e)
+    {
+        if (serverMaintenance || session is not null)
+            return;
+        if (!serverInstalled)
+        {
+            await PrepareServerAsync();
+            return;
+        }
+
+        serverMaintenance = true;
+        UpdateStartButton();
+        try
+        {
+            if (await DiscoverAsync(ManagedServer.DirectoryPath, CancellationToken.None) is not null)
+            {
+                StatusText.Text = "请先停止正在运行的 PDF2zh Server，再同步更新。";
+                return;
+            }
+
+            var result = await Task.Run(() => ManagedServer.UpdateAsync(message =>
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    StatusText.Text = message;
+                    AppendLog(message);
+                })));
+            AppendLog(result);
+            StatusText.Text = result;
+            ShowInstalledVersion();
+        }
+        catch (Exception ex)
+        {
+            AppendLog(ex.Message);
+            StatusText.Text = "同步上游更新失败，可查看日志后重试。";
+        }
+        finally
+        {
+            serverMaintenance = false;
+            UpdateStartButton();
+        }
+    }
+
+    private void UpdateStartButton()
+    {
+        var idle = !serverMaintenance && session is null;
+        UpdateButton.IsEnabled = idle;
+        UpdateButton.Content = serverInstalled ? "同步上游更新" : "重试准备";
+        StartButton.IsEnabled = idle && serverInstalled;
+        UpdateProgressIndicator();
+    }
+
+    private void UpdateProgressIndicator()
+    {
+        var busy = serverMaintenance || stopping || (session is not null && address is null);
+        StatusProgress.IsActive = busy;
+        StatusProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void OnStart(object sender, RoutedEventArgs e) => await RunAsync();
+
+    private async Task RunAsync()
+    {
+        if (session is not null || serverMaintenance || !serverInstalled)
+            return;
+        var directory = ManagedServer.DirectoryPath;
+
+        using var currentSession = new CancellationTokenSource();
+        session = currentSession;
+        var cancellation = currentSession.Token;
+        UpdateStartButton();
+        MonitorButton.IsEnabled = false;
+        loggedPhase = null;
+        AddressText.Text = "";
+        StatusText.Text = "正在查找本机 PDF2zh Server…";
+
+        FileStream? lease = null;
+        try
+        {
+            var discovered = await DiscoverAsync(directory, cancellation);
+            if (discovered is null)
+            {
+                lease = ManagedServer.AcquireLock();
+                StatusText.Text = "正在启动 Server…";
+                server = StartServer(directory);
+                StopButton.Content = "停止 Server";
+                StopButton.IsEnabled = true;
+            }
+            else
+            {
+                AppendLog($"已连接现有 Server。{discovered.Value.Address}");
+                ShowServer(discovered.Value);
+            }
+
+            while (true)
+            {
+                if (stopping)
+                {
+                    await Task.Delay(200, cancellation);
+                    continue;
+                }
+
+                if (server is { HasExited: true } exited)
+                {
+                    var exitCode = exited.ExitCode;
+                    await exited.WaitForExitAsync(cancellation);
+                    cancellation.ThrowIfCancellationRequested();
+                    if (stopping)
+                        continue;
+                    exited.Dispose();
+                    server = null;
+                    lease?.Dispose();
+                    lease = null;
+                    // An orphaned Server can continue listening after its wrapper exits.
+                    if (await DiscoverAsync(directory, cancellation) is null)
+                    {
+                        StatusText.Text = $"Server 已退出（退出码 {exitCode}）。可查看日志后重试。";
+                        break;
+                    }
+                }
+
+                var current = await DiscoverAsync(directory, cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                if (stopping)
+                    continue;
+                if (current is not null)
+                    ShowServer(current.Value);
+                else if (address is not null)
+                {
+                    address = null;
+                    connectedServer = null;
+                    AddressText.Text = "";
+                    MonitorButton.IsEnabled = false;
+                    UpdateProgressIndicator();
+                    StatusText.Text = "正在重新连接 Server…";
+                }
+
+                // An external server can disappear while this window is open.
+                if (server is null && current is null)
+                {
+                    StatusText.Text = "Server 已断开。点击「启动 Server」重新连接。";
+                    break;
+                }
+                await Task.Delay(1000, cancellation);
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            // StopServerAsync has already waited for the targeted processes.
+        }
+        catch (Exception ex)
+        {
+            AppendLog(ex.Message);
+            StatusText.Text = "启动失败。可查看日志后重试。";
+        }
+        finally
+        {
+            server?.Dispose();
+            lease?.Dispose();
+            server = null;
+            address = null;
+            connectedServer = null;
+            session = null;
+            AddressText.Text = "";
+            UpdateStartButton();
+            MonitorButton.IsEnabled = false;
+            StopButton.IsEnabled = false;
+        }
+    }
+
+    private Process StartServer(string directory)
+    {
+        var script = Path.Combine(AppContext.BaseDirectory, "Start-Pdf2zhServer.ps1");
+        if (!File.Exists(script))
+            throw new FileNotFoundException("缺少 Start-Pdf2zhServer.ps1。请保留发布目录中的全部文件。");
+
+        var start = new ProcessStartInfo
+        {
+            FileName = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script })
+            start.ArgumentList.Add(argument);
+
+        var process = new Process { StartInfo = start };
+        process.OutputDataReceived += (_, e) => QueueLog(process, e.Data);
+        process.ErrorDataReceived += (_, e) => QueueLog(process, e.Data);
+        try
+        {
+            process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            return process;
+        }
+        catch
+        {
+            process.Dispose();
+            throw;
+        }
+    }
+
+    private static IEnumerable<int> CandidatePorts(string directory)
+    {
+        try
+        {
+            if (int.TryParse(File.ReadAllText(Path.Combine(directory, "launcher-port.txt")), out var port) &&
+                port is >= 1 and <= 65535)
+                return new[] { port };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The command-line launcher reports override errors when starting.
+        }
+
+        var ports = new List<int>();
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(ServerListener.DiscoveryPath));
+            if (document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("port", out var port) &&
+                port.ValueKind == JsonValueKind.Number && port.TryGetInt32(out var value) &&
+                value is >= 1 and <= 65535)
+                ports.Add(value);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // Discovery may be absent or replaced while the server is starting.
+        }
+
+        ports.Add(8890);
+        return ports.Distinct();
+    }
+
+    private static async Task<ServerEndpoint?> DiscoverAsync(
+        string directory, CancellationToken cancellation)
+    {
+        foreach (var port in CandidatePorts(directory))
+        {
+            var uri = new Uri($"http://127.0.0.1:{port}/");
+            try
+            {
+                using var response = await Http.GetAsync(new Uri(uri, "health"), cancellation);
+                if (!response.IsSuccessStatusCode)
+                    continue;
+
+                using var stream = await response.Content.ReadAsStreamAsync(cancellation);
+                using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellation);
+                var root = document.RootElement;
+                if (ReadString(root, "status") == "ok" &&
+                    ReadString(root, "message") == "PDF2zh Server is running" &&
+                    ReadString(root, "version") is not null)
+                    return new ServerEndpoint(uri, ReadString(root, "startupStatus"), ReadString(root, "outputDir"));
+            }
+            catch (Exception ex) when (!cancellation.IsCancellationRequested &&
+                                       (ex is HttpRequestException or JsonException or OperationCanceledException))
+            {
+                // No compatible server answered at this port.
+            }
+        }
+        cancellation.ThrowIfCancellationRequested();
+        return null;
+    }
+
+    private static string? ReadString(JsonElement root, string name) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var item) &&
+        item.ValueKind == JsonValueKind.String ? item.GetString() : null;
+
+    private void ShowServer(ServerEndpoint result)
+    {
+        connectedServer = result;
+        address = result.Address;
+        StopButton.Content = server is not null || result.IsBundled ? "停止 Server" : "断开连接";
+        StopButton.IsEnabled = !stopping;
+        AddressText.Text = result.Address.AbsoluteUri;
+        MonitorButton.IsEnabled = true;
+        UpdateProgressIndicator();
+        StatusText.Text = (result.Phase ?? (server is null ? null : loggedPhase)) switch
+        {
+            "pending" => "Server 已连接，正在启动资源检查…",
+            "engine" => "正在创建或检查默认翻译引擎环境…",
+            "assets" => "正在检查或下载模型和字体…",
+            "ready" => "Server 和默认翻译资源已就绪。",
+            "failed" => server is null
+                ? "预热失败。请在原启动窗口查看日志；首个翻译任务会重试。"
+                : "预热失败。请查看日志，或停止后重新启动。首个翻译任务也会重试。",
+            "cancelled" => "资源准备已取消。",
+            _ => "Server 已连接。",
+        };
+    }
+
+    private void QueueLog(Process source, string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+            return;
+
+        _ = DispatcherQueue.TryEnqueue(() =>
+        {
+            if (server != source)
+                return;
+            switch (line)
+            {
+                case "[PDF2ZH_SETUP] bundled-runtime":
+                    StatusText.Text = "正在解包内置 Python 和翻译引擎…";
+                    break;
+                case "[PDF2ZH_SETUP] bundled-warmup":
+                    StatusText.Text = "正在准备 PDF2zh Next 的模型和字体…";
+                    break;
+                case "[PDF2ZH_SETUP] server":
+                    StatusText.Text = "正在启动 Python Server…";
+                    break;
+                default:
+                    AppendLog(line);
+                    if (line.Contains("BabelDOC resources are ready", StringComparison.Ordinal) ||
+                        line.Contains("BabelDOC 资源已就绪", StringComparison.Ordinal))
+                        loggedPhase = "ready";
+                    else if (line.Contains("Checking first-use resources", StringComparison.Ordinal) ||
+                             line.Contains("正在检查首次翻译所需资源", StringComparison.Ordinal))
+                        loggedPhase = "assets";
+                    else if (line.Contains("Server will check again on the next translation", StringComparison.Ordinal) ||
+                             line.Contains("Server 仍可使用；下次翻译将重新检查", StringComparison.Ordinal))
+                        loggedPhase = "failed";
+                    else if (line.Contains("首次创建 pdf2zh_next 环境", StringComparison.Ordinal) ||
+                             line.Contains("安装 pdf2zh_next 翻译引擎环境", StringComparison.Ordinal))
+                        loggedPhase = "engine";
+                    break;
+            }
+        });
+    }
+
+    private void AppendLog(string line)
+    {
+        const int maxCharacters = 100_000;
+        var previous = LogText.Text;
+        if (previous.Length + line.Length > maxCharacters)
+        {
+            previous = previous[Math.Max(0, previous.Length - maxCharacters / 2)..];
+            if (line.Length > maxCharacters / 2)
+                line = line[^(maxCharacters / 2)..];
+        }
+
+        logScrollViewer ??= FindLogScrollViewer(LogText);
+        var follow = logScrollViewer is null ||
+                     logScrollViewer.ScrollableHeight - logScrollViewer.VerticalOffset < 20;
+        LogText.Text = previous + line + Environment.NewLine;
+        if (follow && !logScrollQueued)
+        {
+            logScrollQueued = true;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                logScrollQueued = false;
+                logScrollViewer ??= FindLogScrollViewer(LogText);
+                logScrollViewer?.ChangeView(null, logScrollViewer.ScrollableHeight, null, true);
+            });
+        }
+    }
+
+    private static ScrollViewer? FindLogScrollViewer(DependencyObject element)
+    {
+        if (element is ScrollViewer viewer)
+            return viewer;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+        {
+            if (FindLogScrollViewer(VisualTreeHelper.GetChild(element, i)) is { } child)
+                return child;
+        }
+        return null;
+    }
+
+    private async void OnStop(object sender, RoutedEventArgs e) => await StopServerAsync();
+
+    private async Task<bool> StopServerAsync()
+    {
+        if (stopping)
+            return false;
+
+        var wrapper = server;
+        var endpoint = connectedServer;
+        if (wrapper is null && endpoint is not { IsBundled: true })
+        {
+            StatusText.Text = "已断开 Server 连接。";
+            session?.Cancel();
+            return true;
+        }
+
+        stopping = true;
+        UpdateProgressIndicator();
+        StopButton.IsEnabled = false;
+        StatusText.Text = "正在停止 Server…";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        try
+        {
+            // Obtain the real listener even when only the PowerShell/Conda wrapper was tracked.
+            using var listener = endpoint is { IsBundled: true } managed
+                ? ServerListener.Open(managed.Address.Port)
+                : null;
+            if (listener is null && wrapper is null)
+                throw new InvalidOperationException("无法确认内置 Server 的监听进程，请刷新连接后重试。");
+
+            if (listener is { HasExited: false })
+                listener.Kill(entireProcessTree: true);
+            if (wrapper is { HasExited: false })
+                wrapper.Kill(entireProcessTree: true);
+
+            if (listener is not null)
+                await listener.WaitForExitAsync(timeout.Token);
+            if (wrapper is not null)
+                await wrapper.WaitForExitAsync(timeout.Token);
+
+            StatusText.Text = "Server 已停止。";
+            session?.Cancel();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppendLog(ex is OperationCanceledException ? "等待 Server 进程退出超时。" : ex.Message);
+            StatusText.Text = "停止失败，请查看日志。";
+            StopButton.IsEnabled = true;
+            return false;
+        }
+        finally
+        {
+            stopping = false;
+            UpdateProgressIndicator();
+        }
+    }
+
+    private void OnMonitor(object sender, RoutedEventArgs e)
+    {
+        if (address is null)
+            return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(address.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Win32Exception ex)
+        {
+            AppendLog(ex.Message);
+        }
+    }
+
+    private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
+    {
+        if (closeAfterStop)
+            return;
+        if (serverMaintenance || stopping || closePromptOpen)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        if (server is { HasExited: false })
+        {
+            e.Cancel = true;
+            closePromptOpen = true;
+            try
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = Root.XamlRoot,
+                    Title = "关闭 PDF2zh Server",
+                    Content = "关闭窗口会停止本次启动的 Server，并中断正在运行的翻译。",
+                    PrimaryButtonText = "停止并关闭",
+                    CloseButtonText = "取消",
+                    DefaultButton = ContentDialogButton.Close,
+                };
+                if (await dialog.ShowAsync() == ContentDialogResult.Primary && await StopServerAsync())
+                {
+                    closeAfterStop = true;
+                    Close();
+                }
+            }
+            finally
+            {
+                closePromptOpen = false;
+            }
+            return;
+        }
+
+        session?.Cancel();
+    }
+}
