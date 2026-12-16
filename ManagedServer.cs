@@ -74,7 +74,7 @@ internal static class ManagedServer
         }
     }
 
-    internal static async Task<string> UpdateAsync(Action<string> progress)
+    internal static async Task<string> UpdateAsync(Action<string> progress, Action<long, long>? downloadProgress = null)
     {
         using var lease = AcquireLock();
         var installed = InstalledVersion ?? throw new InvalidOperationException("内置 Server 尚未安装。");
@@ -97,14 +97,14 @@ internal static class ManagedServer
         byte[] bytes;
         try
         {
-            bytes = await Http.GetByteArrayAsync(
-                $"https://github.com/{Repository}/releases/download/{tag}/server.zip").ConfigureAwait(false);
+            bytes = await DownloadBytesAsync(
+                $"https://github.com/{Repository}/releases/download/{tag}/server.zip", downloadProgress).ConfigureAwait(false);
         }
         catch (HttpRequestException)
         {
             progress("发布附件下载失败，正在尝试同一版本的仓库备用包…");
-            bytes = await Http.GetByteArrayAsync(
-                $"https://raw.githubusercontent.com/{Repository}/{tag}/server.zip").ConfigureAwait(false);
+            bytes = await DownloadBytesAsync(
+                $"https://raw.githubusercontent.com/{Repository}/{tag}/server.zip", downloadProgress).ConfigureAwait(false);
         }
 
         if (digest?.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) == true &&
@@ -117,6 +117,45 @@ internal static class ManagedServer
         return repair
             ? $"内置 Server {installed} 的程序文件已重新同步。"
             : $"内置 Server 已从 {installed} 更新到 {latest}。";
+    }
+
+    private static async Task<byte[]> DownloadBytesAsync(string url, Action<long, long>? downloadProgress)
+    {
+        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var total = response.Content.Headers.ContentLength ?? -1;
+        if (total > MaxArchiveBytes)
+            throw new InvalidDataException("Server 程序文件超过大小限制。");
+        downloadProgress?.Invoke(0, total);
+        await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[64 * 1024];
+        int count;
+        long lastPercent = -1;
+        while ((count = await stream.ReadAsync(chunk).ConfigureAwait(false)) != 0)
+        {
+            if (buffer.Length + count > MaxArchiveBytes)
+                throw new InvalidDataException("Server 程序文件超过大小限制。");
+            buffer.Write(chunk, 0, count);
+            var received = buffer.Length;
+            if (downloadProgress is null)
+                continue;
+            if (total > 0)
+            {
+                var percent = received * 100 / total;
+                if (percent != lastPercent || received == total)
+                {
+                    downloadProgress(received, total);
+                    lastPercent = percent;
+                }
+            }
+            else
+            {
+                downloadProgress(received, total);
+            }
+        }
+        downloadProgress?.Invoke(buffer.Length, total > 0 ? total : buffer.Length);
+        return buffer.ToArray();
     }
 
     private static Version? ReadVersion(string path)

@@ -69,7 +69,8 @@ internal static class LauncherUpdates
         return new LatestRelease(latest, page, null);
     }
 
-    internal static async Task<Downloaded> DownloadAsync(Candidate release, CancellationToken cancellation)
+    internal static async Task<Downloaded> DownloadAsync(
+        Candidate release, CancellationToken cancellation, Action<long, long>? progress = null)
     {
         Directory.CreateDirectory(DownloadDirectory);
         var destination = Path.Combine(DownloadDirectory, release.Name);
@@ -90,6 +91,8 @@ internal static class LauncherUpdates
             response.EnsureSuccessStatusCode();
             if (response.Content.Headers.ContentLength is long declared && declared != release.Size)
                 throw new InvalidDataException("安装程序的大小与发布记录不符。");
+            var total = release.Size;
+            progress?.Invoke(0, total);
 
             await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite,
                              FileShare.None, 128 * 1024, FileOptions.Asynchronous))
@@ -97,11 +100,23 @@ internal static class LauncherUpdates
             {
                 var buffer = new byte[128 * 1024];
                 int count;
+                long received = 0;
+                long lastPercent = -1;
                 while ((count = await stream.ReadAsync(buffer, timeout.Token).ConfigureAwait(false)) != 0)
                 {
                     if (file.Length + count > release.Size)
                         throw new InvalidDataException("安装程序超过发布记录中的大小。");
                     await file.WriteAsync(buffer.AsMemory(0, count), timeout.Token).ConfigureAwait(false);
+                    received += count;
+                    if (progress is not null)
+                    {
+                        var percent = received * 100 / total;
+                        if (percent != lastPercent || received == total)
+                        {
+                            progress(received, total);
+                            lastPercent = percent;
+                        }
+                    }
                 }
 
                 file.Position = 0;

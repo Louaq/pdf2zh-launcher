@@ -39,6 +39,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -67,6 +68,10 @@
                     <HyperlinkButton x:Name="LauncherReleaseLink" Grid.Column="1" Content="GitHub 发布页"
                                      Padding="4,0" />
                 </Grid>
+
+                <ProgressBar x:Name="DownloadProgressBar" Grid.Row="4" Grid.ColumnSpan="2"
+                             Minimum="0" Maximum="1" Height="4" Visibility="Collapsed"
+                             AutomationProperties.Name="下载进度" />
             </Grid>
         </Border>
 

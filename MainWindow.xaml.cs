@@ -59,8 +59,8 @@ public partial class MainWindow : Window
     private void CenterOnPrimaryDisplay()
     {
         var workArea = DisplayArea.Primary.WorkArea;
-        var width = Math.Min(860, workArea.Width);
-        var height = Math.Min(680, workArea.Height);
+        var width = Math.Min(1120, Math.Max(720, workArea.Width - 32));
+        var height = Math.Min(820, Math.Max(560, workArea.Height - 32));
         AppWindow.MoveAndResize(new RectInt32(
             workArea.X + (workArea.Width - width) / 2,
             workArea.Y + (workArea.Height - height) / 2,
@@ -133,9 +133,16 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                LauncherUpdateStatus.Text = $"正在下载启动器 v{release.Version}…";
+                var downloadLabel = $"正在下载启动器 v{release.Version}";
+                LauncherUpdateStatus.Text = $"{downloadLabel}…";
                 AppendLog($"发现启动器 v{release.Version}，正在下载安装包。");
-                pendingLauncherUpdate = await LauncherUpdates.DownloadAsync(candidate, cancellation);
+                pendingLauncherUpdate = await LauncherUpdates.DownloadAsync(candidate, cancellation, (received, total) =>
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        LauncherUpdateStatus.Text = FormatDownloadStatus(downloadLabel, received, total);
+                        ShowDownloadProgress(received, total);
+                    }));
+                HideDownloadProgress();
                 AppendLog($"启动器 v{release.Version} 已下载并校验，将在内置 Server 停止后安装。");
             }
 
@@ -164,6 +171,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            HideDownloadProgress();
             checkingLauncherUpdate = false;
             LauncherUpdateButton.IsEnabled = !launcherLifetime.IsCancellationRequested;
         }
@@ -202,6 +210,46 @@ public partial class MainWindow : Window
             : $"{mode} · {serverVersion}";
     }
 
+    private static string FormatDownloadStatus(string label, long received, long total)
+    {
+        if (total <= 0)
+            return $"{label} {FormatBytes(received)}";
+        var percent = Math.Clamp(received * 100 / total, 0, 100);
+        return $"{label} {percent}%（{FormatBytes(received)} / {FormatBytes(total)}）";
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        const double Kilobyte = 1024;
+        if (bytes < Kilobyte)
+            return $"{bytes} B";
+        if (bytes < Kilobyte * Kilobyte)
+            return $"{bytes / Kilobyte:0.0} KB";
+        if (bytes < Kilobyte * Kilobyte * Kilobyte)
+            return $"{bytes / (Kilobyte * Kilobyte):0.0} MB";
+        return $"{bytes / (Kilobyte * Kilobyte * Kilobyte):0.00} GB";
+    }
+
+    private void ShowDownloadProgress(long received, long total)
+    {
+        if (total <= 0)
+        {
+            DownloadProgressBar.IsIndeterminate = true;
+        }
+        else
+        {
+            DownloadProgressBar.IsIndeterminate = false;
+            DownloadProgressBar.Value = Math.Clamp((double)received / total, 0, 1);
+        }
+        DownloadProgressBar.Visibility = Visibility.Visible;
+    }
+
+    private void HideDownloadProgress()
+    {
+        DownloadProgressBar.IsIndeterminate = false;
+        DownloadProgressBar.Value = 0;
+        DownloadProgressBar.Visibility = Visibility.Collapsed;
+    }
     private async void OnUpdateServer(object sender, RoutedEventArgs e)
     {
         if (serverMaintenance || session is not null)
@@ -222,11 +270,17 @@ public partial class MainWindow : Window
                 return;
             }
 
-            var result = await Task.Run(() => ManagedServer.UpdateAsync(message =>
-                DispatcherQueue.TryEnqueue(() =>
+            const string downloadLabel = "正在下载 Server 更新";
+            var result = await Task.Run(() => ManagedServer.UpdateAsync(
+                message => DispatcherQueue.TryEnqueue(() =>
                 {
                     StatusText.Text = message;
                     AppendLog(message);
+                }),
+                (received, total) => DispatcherQueue.TryEnqueue(() =>
+                {
+                    StatusText.Text = FormatDownloadStatus(downloadLabel, received, total);
+                    ShowDownloadProgress(received, total);
                 })));
             AppendLog(result);
             StatusText.Text = result;
@@ -239,6 +293,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            HideDownloadProgress();
             serverMaintenance = false;
             UpdateStartButton();
         }
