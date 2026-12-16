@@ -25,13 +25,14 @@ dotnet publish .\Pdf2zh.Launcher.csproj -c Release -r win-x64 --self-contained t
 Windows x64 自包含发布包位于 `publish`。编译时通过 NuGet 还原 Windows App SDK。发布目录中的 `server`、`Start-Pdf2zhServer.ps1`、`RuntimeBundle.tar.gz`、`pypdf-7.4.0-py3-none-any.whl` 和可执行文件应一起分发。复制到新的安装位置后，启动器会重新解包 runtime。
 
 
-## GitHub 便携版
+## GitHub 安装版和便携版
 
-在 [GitHub Releases](https://github.com/Louaq/pdf2zh-launcher/releases) 下载
-`Pdf2zh-Launcher-v版本-win-x64-portable.zip`，完整解压后运行 `Pdf2zh.Launcher.exe`。
-同一 Release 提供 ZIP 的 SHA-256 文件。
+- 安装版下载 `Pdf2zh-Launcher-v版本-win-x64-setup.exe`。安装到当前 Windows 用户目录，启动时和运行期间会检查 GitHub 的最新正式版本。下载并校验安装包后，会等内置 Server 停止，再静默更新并重新打开启动器。内置 Server 的配置和译文保存在原目录。
+- 便携版下载 `Pdf2zh-Launcher-v版本-win-x64-portable.zip`。完整解压后运行 `Pdf2zh.Launcher.exe`。需要升级时在 GitHub 手动下载新版便携 ZIP。
 
-每次推送到 `main` 时，GitHub Actions 会构建 Windows x64 自包含版本。构建和打包成功后，工作流会将补丁版本加一，给本次推送的提交创建标签并发布 ZIP。重复运行同一提交会复用已有的版本标签。手动推送 `v主版本.次版本.修订号` 格式的标签也可发布指定版本。
+两种文件及对应的 SHA-256 校验文件都在 [GitHub Releases](https://github.com/Louaq/pdf2zh-launcher/releases) 发布。
+每次推送到 `main` 时，GitHub Actions 会构建 Windows x64 自包含版本，并用 Inno Setup 生成安装程序。两个包都完成后，工作流自动增加补丁版本、创建标签并发布。重复运行同一提交会复用已有的版本标签。
+
 工作流从 `runtime-assets.json` 指定的运行环境 Release 下载环境包和 wheel，在构建前核对 SHA-256。
 本地从源码构建完整便携版时，也可先从该 Release 下载这两个文件到项目根目录。
 

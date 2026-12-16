@@ -4,6 +4,7 @@ using System.IO;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -27,6 +28,11 @@ public partial class MainWindow : Window
                 Path.Combine(ManagedServer.DirectoryPath, "translated"), StringComparison.OrdinalIgnoreCase);
     }
 
+    private readonly CancellationTokenSource launcherLifetime = new();
+    private DispatcherQueueTimer? launcherUpdateTimer;
+    private Version? launcherInstalledVersion;
+    private LauncherUpdates.Downloaded? pendingLauncherUpdate;
+    private bool checkingLauncherUpdate;
     private CancellationTokenSource? session;
     private Process? server;
     private Uri? address;
@@ -46,6 +52,11 @@ public partial class MainWindow : Window
         SystemBackdrop = new MicaBackdrop();
         AppWindow.Resize(new SizeInt32(860, 680));
         AppWindow.Closing += OnClosing;
+        Closed += (_, _) =>
+        {
+            launcherUpdateTimer?.Stop();
+            launcherLifetime.Cancel();
+        };
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -53,7 +64,70 @@ public partial class MainWindow : Window
         Root.Loaded -= OnLoaded;
         FolderText.Text = ManagedServer.DirectoryPath;
         ToolTipService.SetToolTip(FolderText, ManagedServer.DirectoryPath);
+        try
+        {
+            launcherInstalledVersion = LauncherUpdates.InstalledVersion();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppendLog(ex.Message);
+        }
         await PrepareServerAsync();
+        if (launcherInstalledVersion is not null)
+        {
+            launcherUpdateTimer = DispatcherQueue.CreateTimer();
+            launcherUpdateTimer.Interval = TimeSpan.FromHours(1);
+            launcherUpdateTimer.Tick += (_, _) => _ = CheckLauncherUpdateAsync();
+            launcherUpdateTimer.Start();
+            await CheckLauncherUpdateAsync();
+        }
+    }
+
+    private async Task CheckLauncherUpdateAsync()
+    {
+        if (launcherInstalledVersion is not { } current || checkingLauncherUpdate ||
+            launcherLifetime.IsCancellationRequested)
+            return;
+
+        checkingLauncherUpdate = true;
+        var cancellation = launcherLifetime.Token;
+        try
+        {
+            if (pendingLauncherUpdate is null)
+            {
+                var release = await LauncherUpdates.FindLatestAsync(current, cancellation);
+                if (release is null)
+                    return;
+
+                AppendLog($"发现启动器 {release.Version}，正在下载安装包。");
+                pendingLauncherUpdate = await LauncherUpdates.DownloadAsync(release, cancellation);
+                AppendLog($"启动器 {release.Version} 已下载并校验，将在内置 Server 停止后安装。");
+            }
+
+            if (session is not null || serverMaintenance || stopping || closePromptOpen)
+                return;
+            if (await DiscoverAsync(ManagedServer.DirectoryPath, cancellation) is { IsBundled: true })
+                return;
+            if (session is not null || serverMaintenance || stopping || closePromptOpen)
+                return;
+
+            cancellation.ThrowIfCancellationRequested();
+            LauncherUpdates.ScheduleInstall(pendingLauncherUpdate);
+            StatusText.Text = $"正在安装启动器 {pendingLauncherUpdate.Release.Version}…";
+            closeAfterStop = true;
+            Close();
+        }
+        catch (OperationCanceledException) when (launcherLifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            AppendLog(ex is OperationCanceledException ? "启动器更新下载超时。" : $"启动器更新失败。{ex.Message}");
+        }
+        finally
+        {
+            checkingLauncherUpdate = false;
+        }
     }
 
     private async Task PrepareServerAsync()
@@ -82,7 +156,10 @@ public partial class MainWindow : Window
 
     private void ShowInstalledVersion()
     {
-        ServerVersionText.Text = $"内置 Server {ManagedServer.InstalledVersion}";
+        var serverVersion = $"内置 Server {ManagedServer.InstalledVersion}";
+        ServerVersionText.Text = launcherInstalledVersion is { } launcher
+            ? $"启动器 {launcher} · {serverVersion}"
+            : serverVersion;
     }
 
     private async void OnUpdateServer(object sender, RoutedEventArgs e)
@@ -251,6 +328,8 @@ public partial class MainWindow : Window
             UpdateStartButton();
             MonitorButton.IsEnabled = false;
             StopButton.IsEnabled = false;
+            if (pendingLauncherUpdate is not null)
+                DispatcherQueue.TryEnqueue(() => _ = CheckLauncherUpdateAsync());
         }
     }
 

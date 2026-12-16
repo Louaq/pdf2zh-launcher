@@ -87,7 +87,8 @@ jobs:
 
           $required = @(
             'Pdf2zh.Launcher.exe', 'Pdf2zh.Launcher.pri', 'App.xbf', 'MainWindow.xbf',
-            'coreclr.dll', 'Microsoft.UI.Xaml.dll', 'server/server.py', 'Start-Pdf2zhServer.ps1'
+            'coreclr.dll', 'Microsoft.UI.Xaml.dll', 'server/server.py', 'Start-Pdf2zhServer.ps1',
+            'Install-LauncherUpdate.ps1', 'runtime-assets.json'
           )
           $required += (Get-Content -LiteralPath runtime-assets.json -Raw | ConvertFrom-Json).files.name
           foreach ($path in $required) {
@@ -105,6 +106,31 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
           "PORTABLE_ZIP=$zip" >> $env:GITHUB_ENV
+          "PORTABLE_DIR=$portable" >> $env:GITHUB_ENV
+
+      - name: Build per-user Windows installer
+        shell: pwsh
+        run: |
+          $tag = $env:RELEASE_TAG
+          $portable = $env:PORTABLE_DIR
+          $version = $tag.Substring(1)
+          $marker = Join-Path $env:RUNNER_TEMP 'launcher-installed-version.txt'
+          $version | Set-Content -LiteralPath $marker -Encoding ascii
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          }
+          if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            throw 'Inno Setup compiler was not found.'
+          }
+          & $iscc /Qp "/DStageDir=$portable" "/DReleaseTag=$tag" "/DLauncherVersion=$version" "/DInstallMarker=$marker" "/O$env:RUNNER_TEMP" .\installer\Pdf2zh.Launcher.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
+
+          $name = "Pdf2zh-Launcher-$tag-win-x64-setup.exe"
+          $installer = Join-Path $env:RUNNER_TEMP $name
+          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -LiteralPath "$installer.sha256" -Encoding ascii
+          "INSTALLER_EXE=$installer" >> $env:GITHUB_ENV
 
       - name: Publish GitHub Release
         shell: pwsh
@@ -113,6 +139,8 @@ jobs:
         run: |
           $tag = $env:RELEASE_TAG
           $zip = $env:PORTABLE_ZIP
+          $installer = $env:INSTALLER_EXE
+          $files = @($zip, "$zip.sha256", $installer, "$installer.sha256")
           if ($env:RELEASE_TAG_EXISTS -eq 'False') {
             gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:GITHUB_SHA" --silent
             if ($LASTEXITCODE -ne 0) { throw "Could not create tag $tag." }
@@ -127,7 +155,7 @@ jobs:
           $release = $release | ConvertFrom-Json
           $assetNames = @($release.assets | ForEach-Object { $_.name })
           if (-not $release.isDraft) {
-            foreach ($asset in @($zip, "$zip.sha256")) {
+            foreach ($asset in $files) {
               if ((Split-Path -Leaf $asset) -notin $assetNames) {
                 throw "Release $tag is already public and is missing an expected asset."
               }
@@ -136,8 +164,8 @@ jobs:
             exit 0
           }
 
-          # Re-upload the pair together if a draft remains from a previous attempt.
-          gh release upload $tag $zip "$zip.sha256" --repo $env:GITHUB_REPOSITORY --clobber
+          # Re-upload the matching files and hashes together when resuming a draft.
+          gh release upload $tag @files --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { throw "Could not upload assets for $tag." }
           gh release edit $tag --repo $env:GITHUB_REPOSITORY --draft=false
           if ($LASTEXITCODE -ne 0) { throw "Could not publish release $tag." }

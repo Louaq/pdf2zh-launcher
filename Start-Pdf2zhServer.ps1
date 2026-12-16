@@ -76,7 +76,13 @@ function Start-WithBundledEnvironment {
     $archive = Get-Item -LiteralPath $bundle.Archive
     $wheel = Get-Item -LiteralPath $bundle.Wheel
     # The key changes if the archive changes or the launcher is moved after prefix rewriting.
-    $identity = "$PSScriptRoot|$($archive.Length)|$($archive.LastWriteTimeUtc.Ticks)|$($wheel.Name)"
+    $manifest = Join-Path $PSScriptRoot 'runtime-assets.json'
+    if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+        $bundleVersion = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash
+    } else {
+        $bundleVersion = "$($archive.Length)|$($archive.LastWriteTimeUtc.Ticks)|$($wheel.Name)"
+    }
+    $identity = "$PSScriptRoot|$bundleVersion"
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try {
         $key = ([BitConverter]::ToString($sha.ComputeHash(
