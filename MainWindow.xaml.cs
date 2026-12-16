@@ -100,10 +100,6 @@ public partial class MainWindow : Window
             launcherUpdateTimer.Start();
             await CheckLauncherUpdateAsync();
         }
-        else
-        {
-            LogLauncherUpdate("便携版 · 可手动检查并下载更新");
-        }
     }
 
     private async void OnCheckLauncherUpdate(object sender, RoutedEventArgs e)
