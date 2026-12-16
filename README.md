@@ -14,22 +14,22 @@
 
 ## 同步上游更新
 
-停止正在运行的 Server 后，点击「同步上游更新」。同步会更新 Server 程序，发布包内的 Python 环境按自己的版本维护。启动器从上游 GitHub 正式发布读取版本和 `server.zip`，校验 SHA-256 后以带回滚日志的方式原子替换程序文件，并清理旧版本记录的程序文件。用户配置、翻译结果、日志和本地环境保存在内置 Server 目录，旧外部目录里的译文也可继续从原路径访问。
+停止正在运行的 Server 后，点击「同步上游更新」。同步会更新 Server 程序，发布包内的 Python 环境按自己的版本维护。启动器从上游 GitHub 正式发布读取版本和 `server.zip`，校验 SHA-256 后替换程序文件，并清理上一版文件清单记录的过期文件。更新失败或中断时，启动器使用备份恢复程序文件和更新前的清单。用户配置、翻译结果、日志和本地环境保存在内置 Server 目录，旧外部目录里的译文也可继续从原路径访问。
 
 ## 发布
 
 在项目目录使用 .NET 8 SDK 发布。
 
 ```powershell
-dotnet publish .\Pdf2zh.Launcher.csproj -c Release -r win-x64 --self-contained true -o .\publish
+dotnet publish .\Pdf2zh.Launcher.csproj -c Release -r win-x64 --self-contained true
 ```
 
-Windows x64 自包含发布包位于 `publish`。编译时通过 NuGet 还原 Windows App SDK。发布目录中的 `server`、`Start-Pdf2zhServer.ps1`、`Prepare-BundledAssets.py`、`CheckRequirements.py`、`runtime-assets.json`、`RuntimeBundle.tar.gz`、`pypdf-7.4.0-py3-none-any.whl` 和可执行文件应一起分发。复制到新的安装位置后，启动器会重新解包 runtime。
+Windows x64 自包含发布包默认位于项目根目录的 `publish`，可用 `-o` 指定其他目录。编译时通过 NuGet 还原 Windows App SDK。请分发完整的发布目录，其中包括 `server`、启动脚本、可执行文件和 `runtime-assets.json` 指定的运行环境文件。复制到新的安装位置后，启动器会重新解包 runtime。
 
 
 ## GitHub 安装版和便携版
 
-- 安装版下载 `Pdf2zh-Launcher-v版本-win-x64-setup.exe`。安装到当前 Windows 用户目录，并在桌面创建「PDF2zh Launcher」快捷方式。启动时和运行期间会检查 GitHub 的最新正式版本。下载并校验安装包后，会等内置 Server 停止，再静默更新并重新打开启动器。内置 Server 的配置和译文保存在原目录。
+- 安装版下载 `Pdf2zh-Launcher-v版本-win-x64-setup.exe`。安装到当前 Windows 用户目录，并在桌面创建「PDF2zh Launcher」快捷方式。点击「检查启动器更新」可查询 GitHub 最新正式版本。下载并校验安装包后，会等内置 Server 停止，再静默更新并重新打开启动器。内置 Server 的配置和译文保存在原目录。
 - 便携版下载 `Pdf2zh-Launcher-v版本-win-x64-portable.zip`。完整解压后运行 `Pdf2zh.Launcher.exe`。点击「检查启动器更新」可查看 GitHub 最新版本，升级时从发布页手动下载新版 ZIP。安装版也可以手动检查，并会显示当前版本、下载中或等待安装等状态。界面中的「同步 Server 上游」用于更新内置 Server。
 
 两种文件及对应的 SHA-256 校验文件都在 [GitHub Releases](https://github.com/Louaq/pdf2zh-launcher/releases) 发布。
