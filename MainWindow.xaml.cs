@@ -78,7 +78,6 @@ public partial class MainWindow : Window
         Root.Loaded -= OnLoaded;
         ToolTipService.SetToolTip(ServerVersionText, ManagedServer.DirectoryPath);
         LauncherReleaseLink.NavigateUri = LauncherUpdates.ReleasesPage;
-        ShowPreparation();
         try
         {
             launcherInstalledVersion = LauncherUpdates.InstalledVersion();
@@ -103,7 +102,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            LauncherUpdateStatus.Text = "便携版 · 可手动检查并下载更新";
+            LogLauncherUpdate("便携版 · 可手动检查并下载更新");
         }
     }
 
@@ -116,7 +115,6 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             LogError("检查启动器更新失败", ex);
-            LauncherUpdateStatus.Text = "启动器更新检查或下载失败，可查看运行日志。";
         }
     }
 
@@ -133,39 +131,40 @@ public partial class MainWindow : Window
         {
             if (pendingLauncherUpdate is null)
             {
-                LauncherUpdateStatus.Text = "正在检查 GitHub 上的启动器版本…";
+                LogLauncherUpdate("正在检查 GitHub 上的启动器版本…");
                 var release = await LauncherUpdates.FindLatestAsync(cancellation);
                 LauncherReleaseLink.NavigateUri = release.Page;
                 if (launcherVersion is { } current && release.Version.CompareTo(current) <= 0)
                 {
-                    LauncherUpdateStatus.Text = $"当前版本 v{current} 已是最新版本。";
+                    LogLauncherUpdate($"当前版本 v{current} 已是最新版本。");
                     return;
                 }
                 if (launcherInstalledVersion is null)
                 {
-                    LauncherUpdateStatus.Text = $"GitHub 最新版 v{release.Version} · 请手动下载便携 ZIP";
+                    LogLauncherUpdate($"GitHub 最新版 v{release.Version} · 请手动下载便携 ZIP");
                     return;
                 }
                 if (release.Installer is not { } candidate)
                 {
-                    LauncherUpdateStatus.Text = $"v{release.Version} 暂无安装版附件。";
+                    LogLauncherUpdate($"v{release.Version} 暂无安装版附件。");
                     return;
                 }
 
                 var downloadLabel = $"正在下载启动器 v{release.Version}";
-                LauncherUpdateStatus.Text = $"{downloadLabel}…";
-                AppendLog($"发现启动器 v{release.Version}，正在下载安装包。");
+                var lastBucket = -1;
+                LogLauncherUpdate($"发现 v{release.Version}，正在下载安装包…");
                 pendingLauncherUpdate = await LauncherUpdates.DownloadAsync(candidate, cancellation, (received, total) =>
                     DispatcherQueue.TryEnqueue(() =>
                     {
-                        LauncherUpdateStatus.Text = FormatDownloadStatus(downloadLabel, received, total);
-                        ShowDownloadProgress(received, total);
+                        var bucket = total > 0 ? Math.Clamp((int)(received * 100 / total), 0, 100) / 20 : 0;
+                        if (bucket != lastBucket || (total > 0 && received >= total))
+                        {
+                            lastBucket = bucket;
+                            AppendLog($"启动器更新：{FormatDownloadStatus(downloadLabel, received, total)}");
+                        }
                     }));
-                HideDownloadProgress();
-                AppendLog($"启动器 v{release.Version} 已下载并校验，将在内置 Server 停止后安装。");
+                LogLauncherUpdate($"v{release.Version} 已下载并校验，将在内置 Server 停止后安装。");
             }
-
-            LauncherUpdateStatus.Text = $"v{pendingLauncherUpdate.Release.Version} 已下载，等待 Server 停止后安装。";
 
             if (session is not null || state != UiState.Ready || closePromptOpen)
                 return;
@@ -176,7 +175,7 @@ public partial class MainWindow : Window
 
             cancellation.ThrowIfCancellationRequested();
             LauncherUpdates.ScheduleInstall(pendingLauncherUpdate);
-            LauncherUpdateStatus.Text = $"正在安装启动器 v{pendingLauncherUpdate.Release.Version}…";
+            LogLauncherUpdate($"正在安装启动器 v{pendingLauncherUpdate.Release.Version}…");
             closeAfterStop = true;
             Close();
         }
@@ -185,12 +184,10 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            LauncherUpdateStatus.Text = "启动器更新检查或下载失败，可查看运行日志。";
             LogError("启动器更新", ex);
         }
         finally
         {
-            HideDownloadProgress();
             checkingLauncherUpdate = false;
             if (!closed)
                 LauncherUpdateButton.IsEnabled = !launcherLifetime.IsCancellationRequested;
@@ -263,25 +260,9 @@ public partial class MainWindow : Window
         return $"{bytes / (Kilobyte * Kilobyte * Kilobyte):0.00} GB";
     }
 
-    private void ShowDownloadProgress(long received, long total)
+    private void LogLauncherUpdate(string message)
     {
-        if (total <= 0)
-        {
-            DownloadProgressBar.IsIndeterminate = true;
-        }
-        else
-        {
-            DownloadProgressBar.IsIndeterminate = false;
-            DownloadProgressBar.Value = Math.Clamp((double)received / total, 0, 1);
-        }
-        DownloadProgressBar.Visibility = Visibility.Visible;
-    }
-
-    private void HideDownloadProgress()
-    {
-        DownloadProgressBar.IsIndeterminate = false;
-        DownloadProgressBar.Value = 0;
-        DownloadProgressBar.Visibility = Visibility.Collapsed;
+        AppendLog($"启动器更新：{message}");
     }
 
     private async void OnUpdateServer(object sender, RoutedEventArgs e)
@@ -312,6 +293,7 @@ public partial class MainWindow : Window
             }
 
             const string downloadLabel = "正在下载 Server 更新";
+            var lastBucket = -1;
             var result = await Task.Run(() => ManagedServer.UpdateAsync(
                 message => DispatcherQueue.TryEnqueue(() =>
                 {
@@ -320,8 +302,14 @@ public partial class MainWindow : Window
                 }),
                 (received, total) => DispatcherQueue.TryEnqueue(() =>
                 {
-                    StatusText.Text = FormatDownloadStatus(downloadLabel, received, total);
-                    ShowDownloadProgress(received, total);
+                    var bucket = total > 0 ? Math.Clamp((int)(received * 100 / total), 0, 100) / 20 : 0;
+                    if (bucket != lastBucket || (total > 0 && received >= total))
+                    {
+                        lastBucket = bucket;
+                        var text = FormatDownloadStatus(downloadLabel, received, total);
+                        StatusText.Text = text;
+                        AppendLog($"Server 更新：{text}");
+                    }
                 })));
             AppendLog(result);
             StatusText.Text = result;
@@ -334,7 +322,6 @@ public partial class MainWindow : Window
         }
         finally
         {
-            HideDownloadProgress();
             ApplyState(UiState.Ready);
         }
     }
@@ -374,7 +361,6 @@ public partial class MainWindow : Window
         {
             LogError("启动 Server 失败", ex);
             preparation.MarkFailed();
-            ShowPreparation();
             StatusText.Text = "启动失败。可查看日志后重试。";
             if (session is not null)
                 await CleanupSessionAsync(session);
@@ -388,7 +374,7 @@ public partial class MainWindow : Window
         if (state != UiState.Ready || !serverInstalled)
             return;
         preparation.Reset();
-        ShowPreparation();
+        AppendLog("开始启动准备。");
         connectedServer = null;
         AddressText.Text = "";
         var cancellation = new CancellationTokenSource();
@@ -412,7 +398,6 @@ public partial class MainWindow : Window
                 if (!cancellation.IsCancellationRequested && ReferenceEquals(session, newSession))
                 {
                     preparation.MarkFailed(!preparation.IsCompleted("server"));
-                    ShowPreparation();
                     StatusText.Text = "Server 未能启动，请查看日志后重试。";
                 }
                 await CleanupSessionAsync(newSession);
@@ -436,7 +421,6 @@ public partial class MainWindow : Window
         {
             LogError("启动 Server 失败", ex);
             preparation.MarkFailed();
-            ShowPreparation();
             StatusText.Text = "启动失败。可查看日志后重试。";
             await CleanupSessionAsync(newSession);
             if (state == UiState.Starting)
@@ -474,7 +458,7 @@ public partial class MainWindow : Window
             return;
         connectedServer = endpoint;
         if (session is { IsManaged: true } && endpoint.IsBundled && preparation.TryMarkServerStarted())
-            ShowPreparation();
+            AppendLog("Server 启动阶段完成。");
         AddressText.Text = endpoint.Address.AbsoluteUri;
         StatusText.Text = endpoint.Phase switch
         {
@@ -524,7 +508,7 @@ public partial class MainWindow : Window
         if (session is null)
             return;
         preparation.MarkFailed(!preparation.IsCompleted("server"));
-        ShowPreparation();
+        AppendLog($"Server 已退出（退出码 {exitCode}）。");
         connectedServer = null;
         AddressText.Text = "";
         var exited = session;
@@ -711,25 +695,31 @@ public partial class MainWindow : Window
 
     private void HandleStageEvent(string stage, string status)
     {
-        if (!preparation.ApplyStage(stage, status))
+        if (!StartupPreparation.TryGetLabel(stage, out var label) || !preparation.ApplyStage(stage, status))
             return;
-        launcherLog.Write($"stage {stage} {status}");
-        if (status == "running" && StartupPreparation.TryGetLabel(stage, out var label))
+        var stateText = status switch
+        {
+            "running" => "进行中…",
+            "done" => "完成",
+            _ => status,
+        };
+        AppendLog($"启动准备 · {label}：{stateText}");
+        if (status == "running")
+        {
             StatusText.Text = $"正在准备：{label}…";
-        ShowPreparation();
+        }
+        else if (status == "done" && preparation.CurrentStage is null &&
+                 StatusText.Text.StartsWith("正在准备：", StringComparison.Ordinal))
+        {
+            StatusText.Text = "正在启动 Server…";
+        }
     }
 
     private void HandleStartupError(string message)
     {
         preparation.MarkFailed();
-        ShowPreparation();
         UpdateUi();
-        LogError("Server 启动脚本", new InvalidOperationException(message));
-    }
-
-    private void ShowPreparation()
-    {
-        PreparationText.Text = preparation.FormatSummary();
+        AppendLog($"启动准备失败：{message}");
     }
 
     private void OnMonitor(object sender, RoutedEventArgs e) => OpenMonitor();
