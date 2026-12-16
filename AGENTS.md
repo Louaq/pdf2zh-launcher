@@ -23,7 +23,7 @@
 
 - type 建议：feat、fix、docs、refactor、test、chore、build（其他场景按需）
 - scope 使用模块/目录（如 app、data、scripts），无明确范围可省略
-- summary 使用中文、动词开头，长度 ≤ 50 字，不加句号
+- summary 使用英文、动词开头，长度 ≤ 50 字，不加句号
 - 需要时在正文补充动机、影响或迁移方式
 
 ### 提交类型
