@@ -11,6 +11,24 @@ function Get-BundledEnvironmentFiles {
     }
 }
 
+function Remove-OldRuntimeDirectories($runtimeRoot, $currentKey) {
+    if (-not (Test-Path -LiteralPath $runtimeRoot -PathType Container)) {
+        return
+    }
+    Get-ChildItem -LiteralPath $runtimeRoot -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -ne $currentKey -and
+            ($_.Name -match '^[0-9A-F]{12}$' -or $_.Name -match '^\.incomplete-[0-9A-F]{12}-[0-9A-Fa-f]{8}$') } |
+        ForEach-Object {
+            $oldDirectory = $_
+            try {
+                Remove-Item -LiteralPath $oldDirectory.FullName -Recurse -Force -ErrorAction Stop
+                [Console]::WriteLine("[PDF2ZH] Removed old runtime directory: $($oldDirectory.Name)")
+            } catch {
+                [Console]::WriteLine("[PDF2ZH] Could not remove old runtime directory $($oldDirectory.Name): $($_.Exception.Message)")
+            }
+        }
+}
+
 function Read-RequirementsState($output, $exitCode) {
     $state = $null
     foreach ($line in $output) {
@@ -92,6 +110,7 @@ function Start-WithBundledEnvironment {
     }
 
     $prefix = Join-Path $runtimeRoot $key
+    Remove-OldRuntimeDirectories $runtimeRoot $key
     $ready = Join-Path $prefix '.pdf2zh-runtime-ready'
     $extracted = Join-Path $prefix '.pdf2zh-extracted'
     $relocated = Join-Path $prefix '.pdf2zh-relocated'

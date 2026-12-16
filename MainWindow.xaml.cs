@@ -1,9 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Net.Http;
-using System.Text;
-using System.Text.Json;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -15,35 +12,9 @@ namespace Pdf2zh.Launcher;
 
 public partial class MainWindow : Window
 {
-    private static readonly HttpClient Http = new(new HttpClientHandler
-    {
-        UseProxy = false,
-        AllowAutoRedirect = false,
-    }) { Timeout = TimeSpan.FromSeconds(2), MaxResponseContentBufferSize = 16_384 };
-
-    private readonly record struct ServerEndpoint(Uri Address, string? Phase, string? OutputDirectory)
-    {
-        public bool IsBundled => !string.IsNullOrEmpty(OutputDirectory) &&
-            string.Equals(Path.TrimEndingDirectorySeparator(OutputDirectory),
-                Path.Combine(ManagedServer.DirectoryPath, "translated"), StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static readonly (string Id, string Label)[] PreparationStages =
-    {
-        ("extract", "解包环境"),
-        ("relocate", "修正路径"),
-        ("dependencies", "检查依赖"),
-        ("model", "版面模型"),
-        ("fonts", "字体与字符映射"),
-        ("server", "启动 Server"),
-    };
-
-    private readonly HashSet<string> completedStages = new(StringComparer.Ordinal);
+    private readonly StartupPreparation preparation = new();
     private readonly CancellationTokenSource launcherLifetime = new();
     private readonly LauncherTray? tray;
-    private string? preparationStage;
-    private string? lastStartupError;
-    private bool preparationFailed;
     private bool exitFromTray;
     private Process? logSource;
     private DispatcherQueueTimer? launcherUpdateTimer;
@@ -75,7 +46,7 @@ public partial class MainWindow : Window
             tray = new LauncherTray(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath,
                 action => DispatcherQueue.TryEnqueue(() => HandleTrayCommand(action)), TrayActionEnabled);
         }
-        AppWindow.Resize(new SizeInt32(860, 680));
+        CenterOnPrimaryDisplay();
         AppWindow.Closing += OnClosing;
         Closed += (_, _) =>
         {
@@ -83,6 +54,18 @@ public partial class MainWindow : Window
             launcherUpdateTimer?.Stop();
             launcherLifetime.Cancel();
         };
+    }
+
+    private void CenterOnPrimaryDisplay()
+    {
+        var workArea = DisplayArea.Primary.WorkArea;
+        var width = Math.Min(860, workArea.Width);
+        var height = Math.Min(680, workArea.Height);
+        AppWindow.MoveAndResize(new RectInt32(
+            workArea.X + (workArea.Width - width) / 2,
+            workArea.Y + (workArea.Height - height) / 2,
+            width,
+            height));
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -160,7 +143,7 @@ public partial class MainWindow : Window
 
             if (session is not null || serverMaintenance || stopping || closePromptOpen)
                 return;
-            if (await DiscoverAsync(ManagedServer.DirectoryPath, cancellation) is { IsBundled: true })
+            if (await ServerDiscovery.DiscoverAsync(ManagedServer.DirectoryPath, cancellation) is { IsBundled: true })
                 return;
             if (session is not null || serverMaintenance || stopping || closePromptOpen)
                 return;
@@ -200,7 +183,6 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            lastStartupError = ex.Message;
             AppendLog(ex.Message);
             StatusText.Text = "内置 Server 准备失败，可点击「重试准备」。";
         }
@@ -234,7 +216,7 @@ public partial class MainWindow : Window
         UpdateStartButton();
         try
         {
-            if (await DiscoverAsync(ManagedServer.DirectoryPath, CancellationToken.None) is not null)
+            if (await ServerDiscovery.DiscoverAsync(ManagedServer.DirectoryPath, CancellationToken.None) is not null)
             {
                 StatusText.Text = "请先停止正在运行的 PDF2zh Server，再同步更新。";
                 return;
@@ -268,7 +250,7 @@ public partial class MainWindow : Window
         UpdateButton.IsEnabled = idle;
         UpdateButton.Content = serverInstalled ? "同步 Server 上游" : "重试准备";
         StartButton.IsEnabled = idle && serverInstalled;
-        StartButton.Content = preparationFailed ? "重试启动" : "启动 Server";
+        StartButton.Content = preparation.Failed ? "重试启动" : "启动 Server";
         UpdateProgressIndicator();
     }
 
@@ -293,9 +275,7 @@ public partial class MainWindow : Window
         UpdateStartButton();
         MonitorButton.IsEnabled = false;
         loggedPhase = null;
-        preparationStage = null;
-        preparationFailed = false;
-        completedStages.Clear();
+        preparation.Reset();
         logSource = null;
         ShowPreparation();
         AddressText.Text = "";
@@ -304,12 +284,12 @@ public partial class MainWindow : Window
         FileStream? lease = null;
         try
         {
-            var discovered = await DiscoverAsync(directory, cancellation);
+            var discovered = await ServerDiscovery.DiscoverAsync(directory, cancellation);
             if (discovered is null)
             {
                 lease = ManagedServer.AcquireLock();
                 StatusText.Text = "正在启动 Server…";
-                server = StartServer(directory);
+                server = ServerProcessLauncher.Start(directory, QueueLog);
                 logSource = server;
                 StopButton.Content = "停止 Server";
                 StopButton.IsEnabled = true;
@@ -340,18 +320,16 @@ public partial class MainWindow : Window
                     lease?.Dispose();
                     lease = null;
                     // An orphaned Server can continue listening after its wrapper exits.
-                    if (await DiscoverAsync(directory, cancellation) is null)
+                    if (await ServerDiscovery.DiscoverAsync(directory, cancellation) is null)
                     {
-                        preparationFailed = !completedStages.Contains("server");
-                        if (preparationFailed)
-                            lastStartupError ??= $"启动进程退出，退出码 {exitCode}。";
+                        preparation.SetFailed(!preparation.IsCompleted("server"));
                         ShowPreparation();
                         StatusText.Text = $"Server 已退出（退出码 {exitCode}）。可查看日志后重试。";
                         break;
                     }
                 }
 
-                var current = await DiscoverAsync(directory, cancellation);
+                var current = await ServerDiscovery.DiscoverAsync(directory, cancellation);
                 cancellation.ThrowIfCancellationRequested();
                 if (stopping)
                     continue;
@@ -382,8 +360,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            lastStartupError = ex.Message;
-            preparationFailed = true;
+            preparation.SetFailed(true);
             ShowPreparation();
             AppendLog(ex.Message);
             StatusText.Text = "启动失败。可查看日志后重试。";
@@ -405,117 +382,12 @@ public partial class MainWindow : Window
         }
     }
 
-    private Process StartServer(string directory)
-    {
-        var script = Path.Combine(AppContext.BaseDirectory, "Start-Pdf2zhServer.ps1");
-        if (!File.Exists(script))
-            throw new FileNotFoundException("缺少 Start-Pdf2zhServer.ps1。请保留发布目录中的全部文件。");
-
-        var start = new ProcessStartInfo
-        {
-            FileName = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
-            WorkingDirectory = directory,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script })
-            start.ArgumentList.Add(argument);
-
-        var process = new Process { StartInfo = start };
-        process.OutputDataReceived += (_, e) => QueueLog(process, e.Data);
-        process.ErrorDataReceived += (_, e) => QueueLog(process, e.Data);
-        try
-        {
-            process.Start();
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            return process;
-        }
-        catch
-        {
-            process.Dispose();
-            throw;
-        }
-    }
-
-    private static IEnumerable<int> CandidatePorts(string directory)
-    {
-        try
-        {
-            if (int.TryParse(File.ReadAllText(Path.Combine(directory, "launcher-port.txt")), out var port) &&
-                port is >= 1 and <= 65535)
-                return new[] { port };
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // The command-line launcher reports override errors when starting.
-        }
-
-        var ports = new List<int>();
-        try
-        {
-            using var document = JsonDocument.Parse(File.ReadAllText(ServerListener.DiscoveryPath));
-            if (document.RootElement.ValueKind == JsonValueKind.Object &&
-                document.RootElement.TryGetProperty("port", out var port) &&
-                port.ValueKind == JsonValueKind.Number && port.TryGetInt32(out var value) &&
-                value is >= 1 and <= 65535)
-                ports.Add(value);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            // Discovery may be absent or replaced while the server is starting.
-        }
-
-        ports.Add(8890);
-        return ports.Distinct();
-    }
-
-    private static async Task<ServerEndpoint?> DiscoverAsync(
-        string directory, CancellationToken cancellation)
-    {
-        foreach (var port in CandidatePorts(directory))
-        {
-            var uri = new Uri($"http://127.0.0.1:{port}/");
-            try
-            {
-                using var response = await Http.GetAsync(new Uri(uri, "health"), cancellation);
-                if (!response.IsSuccessStatusCode)
-                    continue;
-
-                using var stream = await response.Content.ReadAsStreamAsync(cancellation);
-                using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellation);
-                var root = document.RootElement;
-                if (ReadString(root, "status") == "ok" &&
-                    ReadString(root, "message") == "PDF2zh Server is running" &&
-                    ReadString(root, "version") is not null)
-                    return new ServerEndpoint(uri, ReadString(root, "startupStatus"), ReadString(root, "outputDir"));
-            }
-            catch (Exception ex) when (!cancellation.IsCancellationRequested &&
-                                       (ex is HttpRequestException or JsonException or OperationCanceledException))
-            {
-                // No compatible server answered at this port.
-            }
-        }
-        cancellation.ThrowIfCancellationRequested();
-        return null;
-    }
-
-    private static string? ReadString(JsonElement root, string name) =>
-        root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var item) &&
-        item.ValueKind == JsonValueKind.String ? item.GetString() : null;
-
     private void ShowServer(ServerEndpoint result)
     {
         connectedServer = result;
         address = result.Address;
-        if (server is not null && result.IsBundled && completedStages.Add("server"))
+        if (server is not null && result.IsBundled && preparation.TryMarkServerStarted())
         {
-            preparationStage = null;
-            preparationFailed = false;
             ShowPreparation();
         }
         StopButton.Content = server is not null || result.IsBundled ? "停止 Server" : "断开连接";
@@ -546,37 +418,19 @@ public partial class MainWindow : Window
         {
             if (logSource != source)
                 return;
-            const string stagePrefix = "[PDF2ZH_STAGE] ";
-            const string errorPrefix = "[PDF2ZH_ERROR] ";
-            if (line.StartsWith(stagePrefix, StringComparison.Ordinal))
+            if (preparation.TryApplyStageLine(line, out var stageLabel, out var status))
             {
-                var stage = line[stagePrefix.Length..].Split(' ', 2);
-                var label = stage.Length == 2
-                    ? PreparationStages.FirstOrDefault(item => item.Id == stage[0]).Label
-                    : null;
-                if (label is null)
-                    return;
-                if (stage[1] == "running")
-                {
-                    preparationStage = stage[0];
-                    StatusText.Text = $"正在准备：{label}…";
-                }
-                else if (stage[1] == "done")
-                {
-                    completedStages.Add(stage[0]);
-                    if (preparationStage == stage[0])
-                        preparationStage = null;
-                }
+                if (stageLabel is not null && status == "running")
+                    StatusText.Text = $"正在准备：{stageLabel}…";
                 ShowPreparation();
                 return;
             }
-            if (line.StartsWith(errorPrefix, StringComparison.Ordinal))
+            if (StartupPreparation.TryReadError(line, out var error))
             {
-                lastStartupError = line[errorPrefix.Length..];
-                preparationFailed = true;
+                preparation.SetFailed(true);
                 ShowPreparation();
                 UpdateStartButton();
-                AppendLog(lastStartupError);
+                AppendLog(error);
                 return;
             }
 
@@ -589,10 +443,7 @@ public partial class MainWindow : Window
 
     private void ShowPreparation()
     {
-        PreparationText.Text = string.Join("  ·  ", PreparationStages.Select(item =>
-            completedStages.Contains(item.Id) ? $"{item.Label} ✓" :
-            preparationStage == item.Id ? $"{item.Label}（{(preparationFailed ? "失败" : "进行中")}）" :
-            item.Label));
+        PreparationText.Text = preparation.FormatSummary();
     }
 
     private bool TrayActionEnabled(LauncherTray.Action action) => action switch
