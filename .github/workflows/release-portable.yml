@@ -97,6 +97,7 @@ jobs:
             }
           }
           Copy-Item -LiteralPath LICENSE -Destination $portable
+          $tag.Substring(1) | Set-Content -LiteralPath (Join-Path $portable 'launcher-version.txt') -Encoding ascii
 
           $name = "Pdf2zh-Launcher-$tag-win-x64-portable.zip"
           $zip = Join-Path $env:RUNNER_TEMP $name

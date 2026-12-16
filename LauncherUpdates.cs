@@ -10,6 +10,7 @@ namespace Pdf2zh.Launcher;
 internal static class LauncherUpdates
 {
     private const string Repository = "Louaq/pdf2zh-launcher";
+    internal static readonly Uri ReleasesPage = new($"https://github.com/{Repository}/releases");
     private const long MaxInstallerBytes = 2L * 1024 * 1024 * 1024;
 
     private static readonly string DownloadDirectory = Path.Combine(
@@ -23,26 +24,32 @@ internal static class LauncherUpdates
     };
 
     internal sealed record Candidate(Version Version, string Name, Uri Url, long Size, string Sha256);
+    internal sealed record LatestRelease(Version Version, Uri Page, Candidate? Installer);
     internal sealed record Downloaded(Candidate Release, string Path);
 
-    internal static Version? InstalledVersion()
+    internal static Version? InstalledVersion() => ReadVersionMarker("launcher-installed-version.txt");
+
+    internal static Version? PortableVersion() => ReadVersionMarker("launcher-version.txt");
+
+    private static Version? ReadVersionMarker(string file)
     {
-        var marker = Path.Combine(AppContext.BaseDirectory, "launcher-installed-version.txt");
+        var marker = Path.Combine(AppContext.BaseDirectory, file);
         return File.Exists(marker) && Version.TryParse(File.ReadAllText(marker).Trim(), out var version)
             ? version
             : null;
     }
 
-    internal static async Task<Candidate?> FindLatestAsync(Version current, CancellationToken cancellation)
+    internal static async Task<LatestRelease> FindLatestAsync(CancellationToken cancellation)
     {
         using var release = JsonDocument.Parse(await Http.GetStringAsync(
             $"https://api.github.com/repos/{Repository}/releases/latest", cancellation).ConfigureAwait(false));
         var root = release.RootElement;
         var tag = root.GetProperty("tag_name").GetString() ?? "";
         if (!Regex.IsMatch(tag, @"^v\d+\.\d+\.\d+$") ||
-            !Version.TryParse(tag[1..], out var latest) || latest <= current)
-            return null;
+            !Version.TryParse(tag[1..], out var latest))
+            throw new InvalidDataException("GitHub 返回的正式版本号无效。");
 
+        var page = new Uri($"https://github.com/{Repository}/releases/tag/{tag}");
         var name = $"Pdf2zh-Launcher-{tag}-win-x64-setup.exe";
         foreach (var item in root.GetProperty("assets").EnumerateArray())
         {
@@ -55,11 +62,11 @@ internal static class LauncherUpdates
                 !Regex.IsMatch(digest, @"^sha256:[0-9a-fA-F]{64}$"))
                 throw new InvalidDataException($"版本 {latest} 的安装程序缺少有效的 SHA-256 校验值。");
 
-            return new Candidate(latest, name, new Uri(
-                $"https://github.com/{Repository}/releases/download/{tag}/{name}"), size, digest[7..]);
+            return new LatestRelease(latest, page, new Candidate(latest, name, new Uri(
+                $"https://github.com/{Repository}/releases/download/{tag}/{name}"), size, digest[7..]));
         }
 
-        return null;
+        return new LatestRelease(latest, page, null);
     }
 
     internal static async Task<Downloaded> DownloadAsync(Candidate release, CancellationToken cancellation)

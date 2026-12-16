@@ -31,6 +31,7 @@ public partial class MainWindow : Window
     private readonly CancellationTokenSource launcherLifetime = new();
     private DispatcherQueueTimer? launcherUpdateTimer;
     private Version? launcherInstalledVersion;
+    private Version? launcherVersion;
     private LauncherUpdates.Downloaded? pendingLauncherUpdate;
     private bool checkingLauncherUpdate;
     private CancellationTokenSource? session;
@@ -62,11 +63,12 @@ public partial class MainWindow : Window
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         Root.Loaded -= OnLoaded;
-        FolderText.Text = ManagedServer.DirectoryPath;
-        ToolTipService.SetToolTip(FolderText, ManagedServer.DirectoryPath);
+        ToolTipService.SetToolTip(ServerVersionText, ManagedServer.DirectoryPath);
+        LauncherReleaseLink.NavigateUri = LauncherUpdates.ReleasesPage;
         try
         {
             launcherInstalledVersion = LauncherUpdates.InstalledVersion();
+            launcherVersion = launcherInstalledVersion ?? LauncherUpdates.PortableVersion();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -81,28 +83,54 @@ public partial class MainWindow : Window
             launcherUpdateTimer.Start();
             await CheckLauncherUpdateAsync();
         }
+        else
+        {
+            LauncherUpdateStatus.Text = "便携版 · 可手动检查并下载更新";
+        }
     }
 
-    private async Task CheckLauncherUpdateAsync()
+    private async void OnCheckLauncherUpdate(object sender, RoutedEventArgs e) =>
+        await CheckLauncherUpdateAsync(manual: true);
+
+    private async Task CheckLauncherUpdateAsync(bool manual = false)
     {
-        if (launcherInstalledVersion is not { } current || checkingLauncherUpdate ||
+        if ((!manual && launcherInstalledVersion is null) || checkingLauncherUpdate ||
             launcherLifetime.IsCancellationRequested)
             return;
 
         checkingLauncherUpdate = true;
+        LauncherUpdateButton.IsEnabled = false;
         var cancellation = launcherLifetime.Token;
         try
         {
             if (pendingLauncherUpdate is null)
             {
-                var release = await LauncherUpdates.FindLatestAsync(current, cancellation);
-                if (release is null)
+                LauncherUpdateStatus.Text = "正在检查 GitHub 上的启动器版本…";
+                var release = await LauncherUpdates.FindLatestAsync(cancellation);
+                LauncherReleaseLink.NavigateUri = release.Page;
+                if (launcherVersion is { } current && release.Version <= current)
+                {
+                    LauncherUpdateStatus.Text = $"当前版本 v{current} 已是最新版本。";
                     return;
+                }
+                if (launcherInstalledVersion is null)
+                {
+                    LauncherUpdateStatus.Text = $"GitHub 最新版 v{release.Version} · 请手动下载便携 ZIP";
+                    return;
+                }
+                if (release.Installer is not { } candidate)
+                {
+                    LauncherUpdateStatus.Text = $"v{release.Version} 暂无安装版附件。";
+                    return;
+                }
 
-                AppendLog($"发现启动器 {release.Version}，正在下载安装包。");
-                pendingLauncherUpdate = await LauncherUpdates.DownloadAsync(release, cancellation);
-                AppendLog($"启动器 {release.Version} 已下载并校验，将在内置 Server 停止后安装。");
+                LauncherUpdateStatus.Text = $"正在下载启动器 v{release.Version}…";
+                AppendLog($"发现启动器 v{release.Version}，正在下载安装包。");
+                pendingLauncherUpdate = await LauncherUpdates.DownloadAsync(candidate, cancellation);
+                AppendLog($"启动器 v{release.Version} 已下载并校验，将在内置 Server 停止后安装。");
             }
+
+            LauncherUpdateStatus.Text = $"v{pendingLauncherUpdate.Release.Version} 已下载，等待 Server 停止后安装。";
 
             if (session is not null || serverMaintenance || stopping || closePromptOpen)
                 return;
@@ -113,7 +141,7 @@ public partial class MainWindow : Window
 
             cancellation.ThrowIfCancellationRequested();
             LauncherUpdates.ScheduleInstall(pendingLauncherUpdate);
-            StatusText.Text = $"正在安装启动器 {pendingLauncherUpdate.Release.Version}…";
+            LauncherUpdateStatus.Text = $"正在安装启动器 v{pendingLauncherUpdate.Release.Version}…";
             closeAfterStop = true;
             Close();
         }
@@ -122,11 +150,13 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            LauncherUpdateStatus.Text = "启动器更新检查或下载失败，可查看运行日志。";
             AppendLog(ex is OperationCanceledException ? "启动器更新下载超时。" : $"启动器更新失败。{ex.Message}");
         }
         finally
         {
             checkingLauncherUpdate = false;
+            LauncherUpdateButton.IsEnabled = !launcherLifetime.IsCancellationRequested;
         }
     }
 
@@ -157,9 +187,10 @@ public partial class MainWindow : Window
     private void ShowInstalledVersion()
     {
         var serverVersion = $"内置 Server {ManagedServer.InstalledVersion}";
-        ServerVersionText.Text = launcherInstalledVersion is { } launcher
-            ? $"启动器 {launcher} · {serverVersion}"
-            : serverVersion;
+        var mode = launcherInstalledVersion is null ? "便携版" : "安装版";
+        ServerVersionText.Text = launcherVersion is { } launcher
+            ? $"{mode} v{launcher} · {serverVersion}"
+            : $"{mode} · {serverVersion}";
     }
 
     private async void OnUpdateServer(object sender, RoutedEventArgs e)
@@ -208,7 +239,7 @@ public partial class MainWindow : Window
     {
         var idle = !serverMaintenance && session is null;
         UpdateButton.IsEnabled = idle;
-        UpdateButton.Content = serverInstalled ? "同步上游更新" : "重试准备";
+        UpdateButton.Content = serverInstalled ? "同步 Server 上游" : "重试准备";
         StartButton.IsEnabled = idle && serverInstalled;
         UpdateProgressIndicator();
     }

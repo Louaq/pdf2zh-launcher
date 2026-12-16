@@ -26,8 +26,11 @@
                 <TextBlock Text="PDF2zh Next · 本地翻译服务"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
-            <Button x:Name="UpdateButton" Grid.Column="2" Content="同步上游更新"
-                    IsEnabled="False" Click="OnUpdateServer" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button x:Name="LauncherUpdateButton" Content="检查启动器更新" Click="OnCheckLauncherUpdate" />
+                <Button x:Name="UpdateButton" Content="同步 Server 上游"
+                        IsEnabled="False" Click="OnUpdateServer" />
+            </StackPanel>
         </Grid>
 
         <Border Grid.Row="1" Padding="16,12" CornerRadius="8"
@@ -52,9 +55,18 @@
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock x:Name="StatusText" Grid.Row="1" Grid.ColumnSpan="2" Text="等待启动"
                            TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-                <TextBlock x:Name="FolderText" Grid.Row="2" Grid.ColumnSpan="2" FontSize="12"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                           TextTrimming="CharacterEllipsis" />
+                <Grid Grid.Row="2" Grid.ColumnSpan="2" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="LauncherUpdateStatus" Text="等待检查启动器更新"
+                               FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <HyperlinkButton x:Name="LauncherReleaseLink" Grid.Column="1" Content="GitHub 发布页"
+                                     Padding="4,0" />
+                </Grid>
             </Grid>
         </Border>
 
