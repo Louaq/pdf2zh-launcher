@@ -14,3 +14,6 @@
 /server-update-journal.json*
 /server-installed-files.json*
 *.tmp
+.dotnet8
+.nuget-packages
+.dotnet-home
