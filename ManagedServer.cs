@@ -19,8 +19,10 @@ internal static class ManagedServer
 
     private static readonly HashSet<string> RootFiles = new(StringComparer.OrdinalIgnoreCase)
     {
-        "server.py", "requirements.txt", "manage_packages.py", "update_packages.py",
-        "index.html", "favicon.svg", "bo.mp3", "notice.json",
+        "server.py", "update_server.py", "requirements.txt", "manage_packages.py", "update_packages.py",
+        "index.html", "favicon.svg", "bo.mp3", "notice.json", "upgrade-files.json",
+        "Start-Server.cmd", "Start-Server-Windows.cmd", "Start-Server.command", "Start-Server-macOS.command",
+        "Start-Server.desktop", "Start-Server-Linux.desktop", "Update-Server.cmd", "Update-Server.command",
     };
 
     private static readonly string[] MigratedSettings =
@@ -81,8 +83,9 @@ internal static class ManagedServer
         var tag = release.RootElement.GetProperty("tag_name").GetString() ?? "";
         if (!Regex.IsMatch(tag, @"^v?\d+\.\d+\.\d+$") || !Version.TryParse(tag.TrimStart('v'), out var latest))
             throw new InvalidDataException("无法识别上游正式版本号。");
-        if (latest <= installed)
-            return $"内置 Server {installed} 已是最新版本。";
+        if (latest < installed)
+            return $"内置 Server {installed} 已是较新版本，无需同步。";
+        var repair = latest == installed;
 
         var asset = release.RootElement.GetProperty("assets").EnumerateArray()
             .FirstOrDefault(item => item.GetProperty("name").GetString() == "server.zip");
@@ -90,7 +93,7 @@ internal static class ManagedServer
             throw new InvalidDataException($"上游版本 {latest} 未发布 server.zip。");
         var digest = asset.TryGetProperty("digest", out var value) ? value.GetString() : null;
 
-        progress($"正在下载 Server {latest}…");
+        progress(repair ? $"正在下载 Server {installed} 的程序文件以校验并修复…" : $"正在下载 Server {latest}…");
         byte[] bytes;
         try
         {
@@ -111,7 +114,9 @@ internal static class ManagedServer
         progress($"正在同步 Server {latest} 的程序文件…");
         using var archive = new MemoryStream(bytes, writable: false);
         ApplyArchive(archive, latest);
-        return $"内置 Server 已从 {installed} 更新到 {latest}。";
+        return repair
+            ? $"内置 Server {installed} 的程序文件已重新同步。"
+            : $"内置 Server 已从 {installed} 更新到 {latest}。";
     }
 
     private static Version? ReadVersion(string path)
@@ -129,11 +134,16 @@ internal static class ManagedServer
                               part.EndsWith('.') || part.EndsWith(' ') ||
                               part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
             return false;
-        return parts.Length == 1 ? RootFiles.Contains(relative) :
-               parts[0] == "utils" ? relative.EndsWith(".py", StringComparison.OrdinalIgnoreCase) &&
-                                    !parts.Contains("__pycache__") :
-               parts[0] == "config" && parts.Length == 2 &&
-                   relative.EndsWith(".example", StringComparison.OrdinalIgnoreCase);
+        if (parts.Length == 1)
+            return RootFiles.Contains(relative) ||
+                   relative.EndsWith(".py", StringComparison.OrdinalIgnoreCase);
+        if (parts[0] == "utils")
+            return relative.EndsWith(".py", StringComparison.OrdinalIgnoreCase) && !parts.Contains("__pycache__");
+        if (parts[0] == "warmup" && parts.Length == 2)
+            return parts[1] is "install-with-conda.bat" or "install-with-conda.sh"
+                or "install-with-uv.bat" or "install-with-uv.sh";
+        return parts[0] == "config" && parts.Length == 2 &&
+               relative.EndsWith(".example", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void ApplyArchive(Stream source, Version expected)

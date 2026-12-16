@@ -9,7 +9,6 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 
 namespace Pdf2zh.Launcher;
@@ -45,7 +44,6 @@ public partial class MainWindow : Window
     private string? preparationStage;
     private string? lastStartupError;
     private bool preparationFailed;
-    private bool diagnosticsOpen;
     private bool exitFromTray;
     private Process? logSource;
     private DispatcherQueueTimer? launcherUpdateTimer;
@@ -597,90 +595,6 @@ public partial class MainWindow : Window
             item.Label));
     }
 
-    private async void OnDiagnose(object sender, RoutedEventArgs e)
-    {
-        if (diagnosticsOpen || closePromptOpen)
-            return;
-
-        diagnosticsOpen = true;
-        try
-        {
-            var endpoint = await DiscoverAsync(ManagedServer.DirectoryPath, launcherLifetime.Token);
-            var report = new StringBuilder()
-                .AppendLine(ServerVersionText.Text)
-                .AppendLine($"内置 Server 路径：{ManagedServer.DirectoryPath}")
-                .AppendLine($"GitHub 更新：{LauncherUpdateStatus.Text}")
-                .AppendLine($"准备步骤：{PreparationText.Text}");
-
-            if (endpoint is { } current)
-            {
-                report.AppendLine($"监听地址：{current.Address}").AppendLine(
-                    current.IsBundled ? "服务归属：当前启动器的内置 Server" : "服务归属：其他目录启动的 Server");
-                if (current.IsBundled)
-                {
-                    try
-                    {
-                        using var listener = ServerListener.Open(current.Address.Port);
-                        if (listener is not null)
-                            report.AppendLine($"监听进程：{listener.ProcessName}（PID {listener.Id}）");
-                    }
-                    catch (Exception ex)
-                    {
-                        report.AppendLine($"监听进程核对：{ex.Message}");
-                    }
-                }
-            }
-            else
-            {
-                report.AppendLine("监听地址：没有发现在线的 PDF2zh Server")
-                    .AppendLine($"启动状态：{StatusText.Text}");
-            }
-
-            if (lastStartupError is { } error)
-                report.AppendLine($"最近一次启动失败：{error}");
-
-            var text = report.ToString().TrimEnd();
-            var dialog = new ContentDialog
-            {
-                XamlRoot = Root.XamlRoot,
-                Title = "PDF2zh 一键排障",
-                Content = new TextBox
-                {
-                    Text = text,
-                    IsReadOnly = true,
-                    TextWrapping = TextWrapping.Wrap,
-                    AcceptsReturn = true,
-                    MaxHeight = 330,
-                },
-                PrimaryButtonText = "复制诊断",
-                SecondaryButtonText = endpoint is null && serverInstalled && session is null ? "重试启动" : "",
-                CloseButtonText = "关闭",
-            };
-            var result = await dialog.ShowAsync();
-            if (result == ContentDialogResult.Primary)
-            {
-                var data = new DataPackage();
-                data.SetText(text);
-                Clipboard.SetContent(data);
-            }
-            else if (result == ContentDialogResult.Secondary)
-            {
-                _ = RunAsync();
-            }
-        }
-        catch (OperationCanceledException) when (launcherLifetime.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            AppendLog($"排障信息不可用。{ex.Message}");
-        }
-        finally
-        {
-            diagnosticsOpen = false;
-        }
-    }
-
     private bool TrayActionEnabled(LauncherTray.Action action) => action switch
     {
         LauncherTray.Action.Monitor => address is not null,
@@ -837,14 +751,14 @@ public partial class MainWindow : Window
             return;
         var requestedExit = exitFromTray;
         exitFromTray = false;
-        if (!requestedExit && tray?.Available == true && !closePromptOpen && !diagnosticsOpen &&
+        if (!requestedExit && tray?.Available == true && !closePromptOpen &&
             (session is not null || serverMaintenance))
         {
             e.Cancel = true;
             AppWindow.Hide();
             return;
         }
-        if (serverMaintenance || stopping || closePromptOpen || diagnosticsOpen)
+        if (serverMaintenance || stopping || closePromptOpen)
         {
             e.Cancel = true;
             return;

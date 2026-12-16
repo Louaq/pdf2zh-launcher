@@ -86,7 +86,6 @@
                     Style="{StaticResource AccentButtonStyle}" Click="OnStart" />
             <Button x:Name="StopButton" Content="停止 Server" Click="OnStop" IsEnabled="False" />
             <Button x:Name="MonitorButton" Content="打开翻译监控" Click="OnMonitor" IsEnabled="False" />
-            <Button Content="一键排障" Click="OnDiagnose" />
         </StackPanel>
     </Grid>
 </Window>
