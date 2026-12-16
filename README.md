@@ -31,7 +31,7 @@ Windows x64 自包含发布包位于 `publish`。编译时通过 NuGet 还原 Wi
 `Pdf2zh-Launcher-v版本-win-x64-portable.zip`，完整解压后运行 `Pdf2zh.Launcher.exe`。
 同一 Release 提供 ZIP 的 SHA-256 文件。
 
-推送 `v主版本.次版本.修订号` 格式的标签后，GitHub Actions 会在 Windows x64 上构建自包含版本并上传 ZIP。
+每次推送到 `main` 时，GitHub Actions 会构建 Windows x64 自包含版本。构建和打包成功后，工作流会将补丁版本加一，给本次推送的提交创建标签并发布 ZIP。重复运行同一提交会复用已有的版本标签。手动推送 `v主版本.次版本.修订号` 格式的标签也可发布指定版本。
 工作流从 `runtime-assets.json` 指定的运行环境 Release 下载环境包和 wheel，在构建前核对 SHA-256。
 本地从源码构建完整便携版时，也可先从该 Release 下载这两个文件到项目根目录。
 

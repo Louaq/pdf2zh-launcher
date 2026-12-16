@@ -2,12 +2,14 @@ name: Release Windows portable launcher
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v[0-9]*'
 
 concurrency:
-  group: portable-release-${{ github.ref }}
-  cancel-in-progress: false
+  group: portable-release
+  queue: max
 
 permissions:
   contents: read
@@ -21,7 +23,41 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Choose release version
+        shell: pwsh
+        run: |
+          $stablePattern = '^v\d+\.\d+\.\d+$'
+          $tagExists = $true
+
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME
+            if ($tag -notmatch $stablePattern) { throw 'Expected a version tag like v0.1.0.' }
+          } else {
+            $tag = git tag --points-at HEAD --sort=-version:refname |
+              Where-Object { $_ -match $stablePattern } |
+              Select-Object -First 1
+            if ($LASTEXITCODE -ne 0) { throw 'Could not check existing tags for this commit.' }
+            if (-not $tag) {
+              $tagExists = $false
+              $latest = git tag --sort=-version:refname |
+                Where-Object { $_ -match $stablePattern } |
+                Select-Object -First 1
+              if ($LASTEXITCODE -ne 0) { throw 'Could not read the latest release tag.' }
+              if ($latest) {
+                $version = [Version]$latest.Substring(1)
+                $tag = "v$($version.Major).$($version.Minor).$($version.Build + 1)"
+              } else {
+                $tag = 'v0.1.0'
+              }
+            }
+          }
+
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          "RELEASE_TAG_EXISTS=$tagExists" >> $env:GITHUB_ENV
+          Write-Output "Release version: $tag"
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -44,11 +80,7 @@ jobs:
       - name: Build and package portable ZIP
         shell: pwsh
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
-            throw "Expected a release tag like v0.1.0."
-          }
-
+          $tag = $env:RELEASE_TAG
           $portable = Join-Path $env:RUNNER_TEMP 'pdf2zh-portable'
           dotnet publish .\Pdf2zh.Launcher.csproj -c Release -r win-x64 --self-contained true -o $portable
           if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed.' }
@@ -79,8 +111,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
+          $tag = $env:RELEASE_TAG
           $zip = $env:PORTABLE_ZIP
+          if ($env:RELEASE_TAG_EXISTS -eq 'False') {
+            gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:GITHUB_SHA" --silent
+            if ($LASTEXITCODE -ne 0) { throw "Could not create tag $tag." }
+          }
+
           $release = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft,assets 2>$null
           if ($LASTEXITCODE -ne 0) {
             gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --draft --generate-notes --title "PDF2zh Launcher $tag"
