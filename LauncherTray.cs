@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace Pdf2zh.Launcher;
@@ -38,18 +40,25 @@ internal sealed class LauncherTray : IDisposable
     private readonly System.Action<Action> onCommand;
     private readonly Func<Action, bool> isEnabled;
     private IntPtr icon;
+    private bool ownsIcon;
     private bool hooked;
 
     internal bool Available { get; private set; }
 
-    internal LauncherTray(IntPtr window, string iconPath, System.Action<Action> onCommand, Func<Action, bool> isEnabled)
+    internal LauncherTray(IntPtr window, string? iconPath, System.Action<Action> onCommand, Func<Action, bool> isEnabled)
     {
         this.window = window;
         this.onCommand = onCommand;
         this.isEnabled = isEnabled;
         callback = HandleMessage;
         taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
-        icon = LoadImageW(IntPtr.Zero, iconPath, ImageIcon, 0, 0, LoadFromFile);
+        if (!string.IsNullOrWhiteSpace(iconPath))
+        {
+            icon = LoadImageW(IntPtr.Zero, iconPath, ImageIcon, 0, 0, LoadFromFile);
+            ownsIcon = icon != IntPtr.Zero;
+        }
+        if (icon == IntPtr.Zero)
+            LoadFallbackIcon();
         if (icon == IntPtr.Zero || !SetWindowSubclass(window, callback, 1, 0))
         {
             Dispose();
@@ -150,9 +159,43 @@ internal sealed class LauncherTray : IDisposable
         }
         if (icon != IntPtr.Zero)
         {
-            DestroyIcon(icon);
+            if (ownsIcon)
+                DestroyIcon(icon);
             icon = IntPtr.Zero;
+            ownsIcon = false;
         }
+    }
+
+    private void LoadFallbackIcon()
+    {
+        try
+        {
+            var executable = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(executable))
+                executable = Process.GetCurrentProcess().MainModule?.FileName;
+            if (!string.IsNullOrEmpty(executable) &&
+                ExtractIconExW(executable, 0, out var largeIcon, out var smallIcon, 1) > 0)
+            {
+                if (largeIcon != IntPtr.Zero)
+                {
+                    if (smallIcon != IntPtr.Zero)
+                        DestroyIcon(smallIcon);
+                    icon = largeIcon;
+                    ownsIcon = true;
+                    return;
+                }
+                if (smallIcon != IntPtr.Zero)
+                {
+                    icon = smallIcon;
+                    ownsIcon = true;
+                    return;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+
+        icon = LoadIconW(IntPtr.Zero, new IntPtr(32512));
+        ownsIcon = false;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -182,6 +225,8 @@ internal sealed class LauncherTray : IDisposable
     private delegate IntPtr SubclassCallback(IntPtr hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint reference);
 
     [DllImport("comctl32.dll")] private static extern bool SetWindowSubclass(IntPtr hwnd, SubclassCallback callback, nuint id, nuint reference);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern uint ExtractIconExW(string file, int index, out IntPtr largeIcon, out IntPtr smallIcon, uint count);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern IntPtr LoadIconW(IntPtr instance, IntPtr name);
     [DllImport("comctl32.dll")] private static extern bool RemoveWindowSubclass(IntPtr hwnd, SubclassCallback callback, nuint id);
     [DllImport("comctl32.dll")] private static extern IntPtr DefSubclassProc(IntPtr hwnd, uint message, nuint wParam, nint lParam);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern bool Shell_NotifyIconW(uint message, ref NotifyIconData data);

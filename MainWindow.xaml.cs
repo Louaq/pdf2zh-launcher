@@ -43,11 +43,9 @@ public partial class MainWindow : Window
         SystemBackdrop = new MicaBackdrop();
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Launcher.ico");
         if (File.Exists(iconPath))
-        {
             AppWindow.SetIcon(iconPath);
-            tray = new LauncherTray(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath,
-                action => DispatcherQueue.TryEnqueue(() => HandleTrayCommand(action)), TrayActionEnabled);
-        }
+        tray = new LauncherTray(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath,
+            action => DispatcherQueue.TryEnqueue(() => HandleTrayCommand(action)), TrayActionEnabled);
         CenterOnPrimaryDisplay();
         AppWindow.Closing += OnClosing;
         Closed += (_, _) =>
@@ -549,10 +547,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task StopServerAsync()
+    private async Task<bool> StopServerAsync()
     {
         if (state is not (UiState.Running or UiState.Starting) || session is null)
-            return;
+            return false;
         var previousState = state;
         var target = session;
         ApplyState(UiState.Stopping);
@@ -568,6 +566,7 @@ public partial class MainWindow : Window
             AddressText.Text = "";
             StatusText.Text = "Server 已停止。";
             ApplyState(UiState.Ready);
+            return true;
         }
         catch (Exception ex)
         {
@@ -577,6 +576,7 @@ public partial class MainWindow : Window
                 ApplyState(previousState);
             else
                 ApplyState(UiState.Ready);
+            return false;
         }
     }
 
