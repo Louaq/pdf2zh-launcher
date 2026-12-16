@@ -11,6 +11,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Pdf2zh.Launcher</AssemblyName>
+    <PublishDir Condition="'$(PublishDir)' == ''">$(MSBuildProjectDirectory)\publish\</PublishDir>
     <DefaultItemExcludes>$(DefaultItemExcludes);publish/**;artifacts/**;bin/**;obj/**;.dotnet8/**;.tmp/**;.nuget-packages/**;.dotnet-home/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
@@ -19,10 +20,19 @@
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
-    <None Update="RuntimeBundle.tar.gz;pypdf-7.4.0-py3-none-any.whl"
-          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Start-Pdf2zhServer.ps1;Prepare-BundledAssets.py;CheckRequirements.py;Install-LauncherUpdate.ps1;runtime-assets.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="IncludeBundledRuntimeAssets" BeforeTargets="AssignTargetPaths" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; (Get-Content -LiteralPath 'runtime-assets.json' -Raw | ConvertFrom-Json).files.name&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)" ConsoleToMSBuild="true" EchoOff="true" StandardOutputImportance="Low">
+      <Output TaskParameter="ConsoleOutput" ItemName="BundledRuntimeAsset" />
+    </Exec>
+    <ItemGroup>
+      <None Remove="@(BundledRuntimeAsset)" />
+      <None Include="@(BundledRuntimeAsset)" Condition="Exists('%(BundledRuntimeAsset.FullPath)')"
+            CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
   <!-- Unpackaged WinUI builds do not automatically publish the application PRI and XBF files. -->
   <Target Name="PublishLauncherXamlResources" AfterTargets="Publish">
     <ItemGroup>
