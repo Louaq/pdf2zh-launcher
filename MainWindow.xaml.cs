@@ -496,8 +496,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowLauncherWindow()
+    internal void ShowLauncherWindow()
     {
+        if (closed)
+            return;
         AppWindow.Show();
         if (AppWindow.Presenter is OverlappedPresenter presenter &&
             presenter.State == OverlappedPresenterState.Minimized)

@@ -24,7 +24,47 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        window = new MainWindow();
-        window.Activate();
+        if (window is { } existing)
+        {
+            existing.ShowLauncherWindow();
+            return;
+        }
+
+        LauncherInstance instance;
+        try
+        {
+            instance = new LauncherInstance();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            Exit();
+            return;
+        }
+
+        try
+        {
+            if (!instance.TryAcquire())
+            {
+                instance.Dispose();
+                Exit();
+                return;
+            }
+
+            var launcher = new MainWindow();
+            window = launcher;
+            var dispatcher = launcher.DispatcherQueue;
+            instance.ListenForActivation(() => dispatcher.TryEnqueue(() => launcher.ShowLauncherWindow()));
+            launcher.Closed += (_, _) =>
+            {
+                window = null;
+                instance.Dispose();
+            };
+            launcher.Activate();
+        }
+        catch
+        {
+            instance.Dispose();
+            throw;
+        }
     }
 }
