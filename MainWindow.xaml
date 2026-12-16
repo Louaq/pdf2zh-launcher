@@ -16,11 +16,8 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Border Width="48" Height="48" CornerRadius="12"
-                    Background="{ThemeResource AccentFillColorDefaultBrush}">
-                <FontIcon Glyph="&#xE8A5;" FontSize="22"
-                          Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
-            </Border>
+            <Image Width="48" Height="48" Source="ms-appx:///Assets/Launcher.png"
+                   AutomationProperties.AccessibilityView="Raw" />
             <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                 <TextBlock Text="PDF2zh Server" FontSize="26" FontWeight="SemiBold" />
                 <TextBlock Text="PDF2zh Next · 本地翻译服务"

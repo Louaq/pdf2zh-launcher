@@ -88,7 +88,7 @@ jobs:
           $required = @(
             'Pdf2zh.Launcher.exe', 'Pdf2zh.Launcher.pri', 'App.xbf', 'MainWindow.xbf',
             'coreclr.dll', 'Microsoft.UI.Xaml.dll', 'server/server.py', 'Start-Pdf2zhServer.ps1',
-            'Install-LauncherUpdate.ps1', 'runtime-assets.json'
+            'Install-LauncherUpdate.ps1', 'runtime-assets.json', 'Assets/Launcher.ico', 'Assets/Launcher.png'
           )
           $required += (Get-Content -LiteralPath runtime-assets.json -Raw | ConvertFrom-Json).files.name
           foreach ($path in $required) {

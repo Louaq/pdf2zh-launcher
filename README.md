@@ -27,7 +27,7 @@ Windows x64 自包含发布包位于 `publish`。编译时通过 NuGet 还原 Wi
 
 ## GitHub 安装版和便携版
 
-- 安装版下载 `Pdf2zh-Launcher-v版本-win-x64-setup.exe`。安装到当前 Windows 用户目录，启动时和运行期间会检查 GitHub 的最新正式版本。下载并校验安装包后，会等内置 Server 停止，再静默更新并重新打开启动器。内置 Server 的配置和译文保存在原目录。
+- 安装版下载 `Pdf2zh-Launcher-v版本-win-x64-setup.exe`。安装到当前 Windows 用户目录，并在桌面创建「PDF2zh Launcher」快捷方式。启动时和运行期间会检查 GitHub 的最新正式版本。下载并校验安装包后，会等内置 Server 停止，再静默更新并重新打开启动器。内置 Server 的配置和译文保存在原目录。
 - 便携版下载 `Pdf2zh-Launcher-v版本-win-x64-portable.zip`。完整解压后运行 `Pdf2zh.Launcher.exe`。点击「检查启动器更新」可查看 GitHub 最新版本，升级时从发布页手动下载新版 ZIP。安装版也可以手动检查，并会显示当前版本、下载中或等待安装等状态。界面中的「同步 Server 上游」用于更新内置 Server。
 
 两种文件及对应的 SHA-256 校验文件都在 [GitHub Releases](https://github.com/Louaq/pdf2zh-launcher/releases) 发布。

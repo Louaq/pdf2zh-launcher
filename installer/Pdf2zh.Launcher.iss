@@ -20,6 +20,7 @@ AppPublisherURL=https://github.com/Louaq/pdf2zh-launcher
 AppUpdatesURL=https://github.com/Louaq/pdf2zh-launcher/releases/latest
 DefaultDirName={localappdata}\Programs\Pdf2zh Launcher
 DefaultGroupName=PDF2zh Launcher
+SetupIconFile={#StageDir}\Assets\Launcher.ico
 UninstallDisplayIcon={app}\Pdf2zh.Launcher.exe
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -38,7 +39,8 @@ Source: "{#StageDir}\server\*"; DestDir: "{app}\server"; Flags: onlyifdoesntexis
 Source: "{#InstallMarker}"; DestDir: "{app}"; DestName: "launcher-installed-version.txt"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\PDF2zh Launcher"; Filename: "{app}\Pdf2zh.Launcher.exe"
+Name: "{autoprograms}\PDF2zh Launcher"; Filename: "{app}\Pdf2zh.Launcher.exe"; IconFilename: "{app}\Pdf2zh.Launcher.exe"
+Name: "{autodesktop}\PDF2zh Launcher"; Filename: "{app}\Pdf2zh.Launcher.exe"; IconFilename: "{app}\Pdf2zh.Launcher.exe"; WorkingDir: "{app}"
 
 [Run]
 Filename: "{app}\Pdf2zh.Launcher.exe"; Description: "Launch PDF2zh Launcher"; Flags: postinstall nowait skipifsilent

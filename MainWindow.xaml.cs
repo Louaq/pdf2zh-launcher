@@ -51,6 +51,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         SystemBackdrop = new MicaBackdrop();
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Launcher.ico");
+        if (File.Exists(iconPath))
+            AppWindow.SetIcon(iconPath);
         AppWindow.Resize(new SizeInt32(860, 680));
         AppWindow.Closing += OnClosing;
         Closed += (_, _) =>
