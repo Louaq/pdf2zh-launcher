@@ -42,11 +42,13 @@ public partial class MainWindow : Window
         if (File.Exists(iconPath))
             AppWindow.SetIcon(iconPath);
         sessions = new ServerSessionController(action => DispatcherQueue.TryEnqueue(() => action()), launcherLog.Write);
+        LoadLauncherPreferences();
         InitializeMonitor();
         LauncherNavigation.SelectionChanged += OnNavigationSelectionChanged;
         LauncherNavigation.SelectedItem = HomeNavigationItem;
         tray = new LauncherTray(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath,
-            action => DispatcherQueue.TryEnqueue(() => HandleTrayCommand(action)), TrayActionEnabled);
+            action => DispatcherQueue.TryEnqueue(() => HandleTrayCommand(action)), TrayActionEnabled, preferences.CloseToTray);
+        InitializeSettings();
         StatusText.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => UpdateTrayTooltip());
         UpdateTrayTooltip();
         CenterOnPrimaryDisplay();
@@ -104,6 +106,8 @@ public partial class MainWindow : Window
         logFlushTimer.Tick += (_, _) => FlushLogBuffer();
         logFlushTimer.Start();
         await PrepareServerAsync();
+        if (preferences.AutoStartServer)
+            await StartServerAsync();
     }
 
     private async void OnCheckLauncherUpdate(object sender, RoutedEventArgs e) => await CheckLauncherUpdateAsync();
@@ -299,9 +303,11 @@ public partial class MainWindow : Window
         UpdateTrayTooltip();
     }
 
-    private async void OnStart(object sender, RoutedEventArgs e)
+    private async void OnStart(object sender, RoutedEventArgs e) => await StartServerAsync();
+
+    private async Task StartServerAsync()
     {
-        if (state != UiState.Ready || !serverInstalled || Session is not null || savingPort)
+        if (closed || state != UiState.Ready || !serverInstalled || Session is not null || savingPort)
             return;
 
         preparation.Reset();
@@ -610,8 +616,8 @@ public partial class MainWindow : Window
         if (combined.Length > LauncherConfig.MaxLogCharacters)
             combined = combined[^LauncherConfig.MaxLogCharacters..];
         logScrollViewer ??= FindLogScrollViewer(LogText);
-        var follow = logScrollViewer is null ||
-                     logScrollViewer.ScrollableHeight - logScrollViewer.VerticalOffset < 20;
+        var follow = preferences.AutoScrollLog && (logScrollViewer is null ||
+                     logScrollViewer.ScrollableHeight - logScrollViewer.VerticalOffset < 20);
         LogText.Text = combined;
         if (follow && !logScrollQueued)
         {
@@ -619,6 +625,8 @@ public partial class MainWindow : Window
             DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
             {
                 logScrollQueued = false;
+                if (!preferences.AutoScrollLog)
+                    return;
                 logScrollViewer ??= FindLogScrollViewer(LogText);
                 logScrollViewer?.ChangeView(null, logScrollViewer.ScrollableHeight, null, true);
             });
@@ -700,7 +708,7 @@ public partial class MainWindow : Window
         var requestedExit = exitFromTray;
         exitFromTray = false;
         var busy = state is UiState.Preparing or UiState.Starting or UiState.Stopping or UiState.Updating;
-        if (!requestedExit && tray?.Available == true && !closePromptOpen)
+        if (!requestedExit && preferences.CloseToTray && tray?.Available == true && !closePromptOpen)
         {
             e.Cancel = true;
             AppWindow.Hide();

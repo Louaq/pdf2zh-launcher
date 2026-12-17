@@ -44,14 +44,17 @@ internal sealed class LauncherTray : IDisposable
     private bool ownsIcon;
     private string currentTip = "PDF2zh Launcher";
     private bool hooked;
+    private bool enabled;
 
     internal bool Available { get; private set; }
 
-    internal LauncherTray(IntPtr window, string? iconPath, System.Action<Action> onCommand, Func<Action, bool> isEnabled)
+    internal LauncherTray(IntPtr window, string? iconPath, System.Action<Action> onCommand, Func<Action, bool> isEnabled,
+        bool enabled)
     {
         this.window = window;
         this.onCommand = onCommand;
         this.isEnabled = isEnabled;
+        this.enabled = enabled;
         callback = HandleMessage;
         taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
         if (!string.IsNullOrWhiteSpace(iconPath))
@@ -86,6 +89,8 @@ internal sealed class LauncherTray : IDisposable
 
     private void AddIcon()
     {
+        if (!enabled || !hooked)
+            return;
         var data = IconData();
         Available = Shell_NotifyIconW(NotifyAdd, ref data);
         if (Available)
@@ -93,6 +98,26 @@ internal sealed class LauncherTray : IDisposable
             data.Version = NotifyVersion;
             Shell_NotifyIconW(NotifySetVersion, ref data);
         }
+    }
+
+    internal void SetEnabled(bool value)
+    {
+        if (enabled == value)
+            return;
+        enabled = value;
+        if (enabled)
+            AddIcon();
+        else
+            RemoveIcon();
+    }
+
+    private void RemoveIcon()
+    {
+        if (!Available)
+            return;
+        var data = IconData();
+        Shell_NotifyIconW(NotifyDelete, ref data);
+        Available = false;
     }
 
     internal void SetTooltip(string? text)
@@ -113,6 +138,8 @@ internal sealed class LauncherTray : IDisposable
     {
         if (message == CallbackMessage)
         {
+            if (!enabled)
+                return IntPtr.Zero;
             var action = (uint)lParam & 0xFFFF;
             if (action is ContextMenuMessage or RightButtonUp)
                 ShowMenu();
@@ -162,12 +189,7 @@ internal sealed class LauncherTray : IDisposable
 
     public void Dispose()
     {
-        if (Available)
-        {
-            var data = IconData();
-            Shell_NotifyIconW(NotifyDelete, ref data);
-            Available = false;
-        }
+        RemoveIcon();
         if (hooked)
         {
             RemoveWindowSubclass(window, callback, 1);

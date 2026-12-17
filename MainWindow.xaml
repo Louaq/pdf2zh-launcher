@@ -11,8 +11,10 @@
             <NavigationView.MenuItems>
                 <NavigationViewItem x:Name="HomeNavigationItem" Content="主页" Icon="Home" />
                 <NavigationViewItem x:Name="MonitorNavigationItem" Content="翻译监控" Icon="View" />
-                <NavigationViewItem x:Name="ConnectionNavigationItem" Content="端口与 Zotero" Icon="Link" />
             </NavigationView.MenuItems>
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="SettingsNavigationItem" Content="设置" Icon="Setting" />
+            </NavigationView.FooterMenuItems>
 
             <Grid>
                 <Grid x:Name="HomeView" Padding="28,24" RowSpacing="14">
@@ -173,11 +175,46 @@
                     </Pivot>
                 </Grid>
 
-                <ScrollViewer x:Name="ConnectionView" Visibility="Collapsed" HorizontalScrollMode="Disabled"
+                <ScrollViewer x:Name="SettingsView" Visibility="Collapsed" HorizontalScrollMode="Disabled"
                               VerticalScrollBarVisibility="Auto" Padding="28,24">
-                    <StackPanel MaxWidth="560" HorizontalAlignment="Left" Spacing="16">
-                        <TextBlock Text="端口设置与 Zotero 连接信息" FontSize="26" FontWeight="SemiBold" TextWrapping="Wrap" />
-                        <Border Padding="18" CornerRadius="8"
+                    <StackPanel MaxWidth="680" HorizontalAlignment="Left" Spacing="14">
+                        <TextBlock Text="设置" FontSize="26" FontWeight="SemiBold" />
+                        <TextBlock Text="启动与窗口" FontWeight="SemiBold" Margin="0,4,0,0" />
+                        <Border Padding="18,14" CornerRadius="8"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                            <StackPanel Spacing="16">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock Text="关闭窗口时隐藏到系统托盘" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Text="开启后保留托盘图标并继续运行 Server。关闭此选项后，关闭窗口会退出启动器，运行中的 Server 将先提示确认停止。"
+                                                   TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="CloseToTraySwitch" Grid.Column="1" VerticalAlignment="Center"
+                                                  OnContent="开启" OffContent="关闭" AutomationProperties.Name="关闭窗口时隐藏到系统托盘" />
+                                </Grid>
+                                <Rectangle Height="1" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock Text="打开启动器时自动启动 Server" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Text="下次打开启动器时自动准备并启动本地翻译服务。"
+                                                   TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AutoStartServerSwitch" Grid.Column="1" VerticalAlignment="Center"
+                                                  OnContent="开启" OffContent="关闭" AutomationProperties.Name="打开启动器时自动启动 Server" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="端口与 Zotero" FontWeight="SemiBold" Margin="0,4,0,0" />
+                        <Border Padding="18,14" CornerRadius="8"
                                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                             <StackPanel Spacing="10">
@@ -194,17 +231,44 @@
                                 <TextBlock x:Name="PortStatusText" Text="留空后保存可恢复自动端口。" FontSize="12" TextWrapping="Wrap"
                                            AutomationProperties.LiveSetting="Polite"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <StackPanel Spacing="4">
-                                    <TextBlock x:Name="ZoteroAddressLabel" Text="Zotero 服务地址" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="AddressText" Text="启动 Server 后显示实际地址。" TextWrapping="Wrap"
-                                               IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                </StackPanel>
-                                <Button x:Name="CopyAddressButton" Content="复制地址" IsEnabled="False" Click="OnCopyAddress" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock x:Name="ZoteroAddressLabel" Text="Zotero 服务地址" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="AddressText" Text="启动 Server 后显示实际地址。" TextWrapping="Wrap"
+                                                   IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <Button x:Name="CopyAddressButton" Grid.Column="1" Content="复制地址" VerticalAlignment="Center"
+                                            IsEnabled="False" Click="OnCopyAddress" />
+                                </Grid>
                                 <TextBlock x:Name="AddressCopyStatus" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"
                                            AutomationProperties.LiveSetting="Polite" />
                             </StackPanel>
                         </Border>
+                        <TextBlock Text="运行日志" FontWeight="SemiBold" Margin="0,4,0,0" />
+                        <Border Padding="18,14" CornerRadius="8"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="自动滚动日志" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Text="位于日志底部时，自动跟随新日志和下载进度。"
+                                               TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="AutoScrollLogSwitch" Grid.Column="1" VerticalAlignment="Center"
+                                              OnContent="开启" OffContent="关闭" AutomationProperties.Name="自动滚动日志" />
+                            </Grid>
+                        </Border>
+                        <TextBlock x:Name="SettingsStatusText" FontSize="12" TextWrapping="Wrap"
+                                   AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                 </ScrollViewer>
 

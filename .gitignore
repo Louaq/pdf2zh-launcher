@@ -9,6 +9,7 @@
 /server/
 /runtime/
 /logs/
+/launcher-settings.json
 /server.lock
 /server-stage-*/
 /server-update-journal.json*

@@ -18,11 +18,11 @@ public partial class MainWindow
     private void OnNavigationSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         var selected = args.SelectedItem as NavigationViewItem;
-        var showConnection = selected == ConnectionNavigationItem;
         var showMonitor = selected == MonitorNavigationItem;
-        HomeView.Visibility = showConnection || showMonitor ? Visibility.Collapsed : Visibility.Visible;
-        ConnectionView.Visibility = showConnection ? Visibility.Visible : Visibility.Collapsed;
+        var showSettings = selected == SettingsNavigationItem;
+        HomeView.Visibility = showMonitor || showSettings ? Visibility.Collapsed : Visibility.Visible;
         MonitorView.Visibility = showMonitor ? Visibility.Visible : Visibility.Collapsed;
+        SettingsView.Visibility = showSettings ? Visibility.Visible : Visibility.Collapsed;
         UpdateMonitor();
     }
 
