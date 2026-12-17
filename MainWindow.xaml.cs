@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.RegularExpressions;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -16,6 +17,9 @@ public partial class MainWindow : Window
     private readonly CancellationTokenSource launcherLifetime = new();
     private readonly LauncherLog launcherLog = new(LauncherConfig.LogDirectory);
     private readonly List<string> pendingLogLines = new();
+    private readonly Dictionary<string, string> downloadLogLines = new();
+    private string logHistory = "";
+    private bool downloadLogChanged;
     private readonly LauncherTray? tray;
     private UiState state = UiState.Preparing;
     private DispatcherQueueTimer? logFlushTimer;
@@ -55,6 +59,7 @@ public partial class MainWindow : Window
             launcherLifetime.Cancel();
             CloseMonitor();
             sessions.Dispose();
+            FinishDownloadProgress();
             launcherLog.Dispose();
         };
     }
@@ -118,13 +123,9 @@ public partial class MainWindow : Window
 
     private async Task CheckLauncherUpdateAsync()
     {
-        if (state == UiState.Updating || savingPort)
+        if (state == UiState.Updating || savingPort || launcherUpdates.IsBusy)
             return;
-        var reportDownload = CreateDownloadProgressLogger(message => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (!closed)
-                LogLauncherUpdate(message);
-        }));
+        var reportDownload = CreateDownloadProgressLogger("launcher-update", "启动器更新：");
         try
         {
             if (await launcherUpdates.RunAsync(CanInstallLauncherUpdate, RefreshLauncherUpdateUi,
@@ -140,7 +141,12 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            FinishDownloadProgress("launcher-update");
             LogError("启动器更新失败", ex);
+        }
+        finally
+        {
+            FinishDownloadProgress("launcher-update");
         }
     }
 
@@ -197,25 +203,21 @@ public partial class MainWindow : Window
             : $"{mode} · {serverVersion}";
     }
 
-    private static string FormatDownloadStatus(string label, long received, long total)
+    private Action<string, long, long> CreateDownloadProgressLogger(string key, string prefix = "")
     {
-        if (total <= 0)
-            return $"{label} {FormatBytes(received)}";
-        var percent = Math.Clamp(received * 100 / total, 0, 100);
-        return $"{label} {percent}%（{FormatBytes(received)} / {FormatBytes(total)}）";
-    }
-
-    private static Action<string, long, long> CreateDownloadProgressLogger(Action<string> report)
-    {
-        const long UnknownLengthLogStep = 2 * 1024 * 1024;
-        long lastLoggedBytes = 0;
+        (long Received, long Total)? previous = null;
         return (label, received, total) =>
         {
-            var step = total > 0 ? Math.Max(1, total / 10) : UnknownLengthLogStep;
-            if (received <= lastLoggedBytes || (received - lastLoggedBytes < step && received != total))
+            if (previous == (received, total))
                 return;
-            lastLoggedBytes = received;
-            report(FormatDownloadStatus(label, received, total));
+            previous = (received, total);
+            double? percent = total > 0 ? Math.Clamp(received * 100.0 / total, 0, 100) : null;
+            var detail = total > 0 ? $"{FormatBytes(received)} / {FormatBytes(total)}" : FormatBytes(received);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!closed)
+                    UpdateDownloadProgress(key, prefix + label, percent, detail);
+            });
         };
     }
 
@@ -244,7 +246,7 @@ public partial class MainWindow : Window
         AppendLog("同步 Server 上游：正在检查本机 Server…");
 
         void Report(string message) => DispatcherQueue.TryEnqueue(() => AppendLog(message));
-        var reportDownload = CreateDownloadProgressLogger(Report);
+        var reportDownload = CreateDownloadProgressLogger("server-update");
 
         try
         {
@@ -255,10 +257,12 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            FinishDownloadProgress("server-update");
             LogError("同步 Server 上游失败", ex);
         }
         finally
         {
+            FinishDownloadProgress("server-update");
             ReturnToReady();
         }
     }
@@ -271,6 +275,7 @@ public partial class MainWindow : Window
 
     private void ReturnToReady()
     {
+        FinishDownloadProgress("server-output:", prefix: true);
         ApplyState(UiState.Ready);
         ResumeLauncherUpdate();
     }
@@ -514,15 +519,94 @@ public partial class MainWindow : Window
         launcherLog.Write(line);
     }
 
+    private void UpdateDownloadProgress(string key, string label, double? percent, string detail)
+    {
+        const int width = 20;
+        var filled = percent is { } value ? (int)(value * width / 100) : 0;
+        var bar = new string('█', filled) + new string('░', width - filled);
+        var status = percent is { } amount ? $"{(int)amount,3}%" : "下载中";
+        var line = $"{label} [{bar}] {status}";
+        if (!string.IsNullOrWhiteSpace(detail))
+            line += $"  {detail}";
+
+        if (percent >= 100)
+        {
+            downloadLogLines.Remove(key);
+            if (pendingLogLines.Count > 0 ? pendingLogLines[^1] != line :
+                !logHistory.EndsWith(line + Environment.NewLine, StringComparison.Ordinal))
+                AppendLog(line);
+        }
+        else
+        {
+            downloadLogLines[key] = line;
+        }
+        downloadLogChanged = true;
+    }
+
+    private void FinishDownloadProgress(string? key = null, bool prefix = false)
+    {
+        foreach (var entry in downloadLogLines.ToArray())
+        {
+            if (key is not null && (prefix ? !entry.Key.StartsWith(key, StringComparison.Ordinal) : entry.Key != key))
+                continue;
+            downloadLogLines.Remove(entry.Key);
+            AppendLog(entry.Value);
+            downloadLogChanged = true;
+        }
+    }
+
+    private static readonly Regex DownloadPercentage = new(
+        @"(?<label>(?:正在下载|下载进度|下载|\bDownloading\b|\bDownload(?:ed)?\b|\bFetching\b).*?)\s*(?<percent>\d{1,3}(?:\.\d+)?)\s*%(?<detail>.*)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex ServerLogPrefix = new(@"^\d{2}:\d{2}:\d{2}\s+(?:\[[^\]]+\]\s*)+",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex DownloadBar = new(
+        @"(?<label>[^:\r\n]+):\s*(?<percent>\d{1,3}(?:\.\d+)?)\s*%\s*\|[^|]*\|(?<detail>.*(?:[KMGT]?B/s|[KMGT]B).*)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private bool TryLogServerDownloadProgress(string line)
+    {
+        if (!line.Contains('%'))
+            return false;
+        line = ServerLogPrefix.Replace(line, "");
+        var bar = DownloadBar.Match(line);
+        var download = DownloadPercentage.Match(line);
+        if (!bar.Success && !download.Success)
+            return false;
+
+        var progress = bar.Success ? bar : download;
+        var percentage = progress.Groups["percent"];
+        if (!double.TryParse(percentage.Value, System.Globalization.NumberStyles.AllowDecimalPoint,
+                System.Globalization.CultureInfo.InvariantCulture, out var percent) || percent > 100)
+            return false;
+
+        var label = progress.Groups["label"].Value.Trim().TrimEnd(':', '：', '·', '-', ' ');
+        var detail = progress.Groups["detail"].Value.Trim();
+        var barEnd = detail.StartsWith('|') ? detail.IndexOf('|', 1) : -1;
+        if (barEnd > 0)
+            detail = detail[(barEnd + 1)..].Trim();
+        UpdateDownloadProgress("server-output:" + label, label, percent, detail);
+        return true;
+    }
+
     private void LogError(string context, Exception exception) => AppendLog($"{context}：{exception}");
 
     private void FlushLogBuffer()
     {
-        if (pendingLogLines.Count == 0)
+        if (pendingLogLines.Count == 0 && !downloadLogChanged)
             return;
-        var appended = string.Join(Environment.NewLine, pendingLogLines) + Environment.NewLine;
+        if (pendingLogLines.Count > 0)
+            logHistory += string.Join(Environment.NewLine, pendingLogLines) + Environment.NewLine;
         pendingLogLines.Clear();
-        var combined = LogText.Text + appended;
+        downloadLogChanged = false;
+        var progress = downloadLogLines.Count > 0
+            ? string.Join(Environment.NewLine, downloadLogLines.Values) + Environment.NewLine : "";
+        var historyLimit = Math.Max(0, LauncherConfig.MaxLogCharacters - progress.Length);
+        if (logHistory.Length > historyLimit)
+            logHistory = logHistory[^historyLimit..];
+        var combined = logHistory + progress;
         if (combined.Length > LauncherConfig.MaxLogCharacters)
             combined = combined[^LauncherConfig.MaxLogCharacters..];
         logScrollViewer ??= FindLogScrollViewer(LogText);
@@ -559,7 +643,8 @@ public partial class MainWindow : Window
             return;
         if (!StartupProtocol.TryParse(line, out var startupEvent))
         {
-            AppendLog(line);
+            if (!TryLogServerDownloadProgress(line))
+                AppendLog(line);
             return;
         }
         if (state != UiState.Starting && startupEvent.Kind is StartupEventKind.Stage or StartupEventKind.Error)
@@ -573,7 +658,8 @@ public partial class MainWindow : Window
                 HandleStartupError(startupEvent.Message ?? "Server 启动脚本报告了错误。");
                 break;
             case StartupEventKind.Log:
-                AppendLog(startupEvent.Message);
+                if (startupEvent.Message is { } message && !TryLogServerDownloadProgress(message))
+                    AppendLog(message);
                 break;
         }
     }
