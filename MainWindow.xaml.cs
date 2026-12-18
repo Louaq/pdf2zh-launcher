@@ -39,7 +39,10 @@ public partial class MainWindow : Window
         InitializeComponent();
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
-        SetTitleBar(WindowTitleBar);
+        SetTitleBar(WindowDragRegion);
+        LauncherNavigation.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) => UpdateTitleBarPosition());
+        LauncherNavigation.DisplayModeChanged += (_, _) => UpdateTitleBarPosition();
+        UpdateTitleBarPosition();
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
             AppWindow.TitleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
@@ -71,6 +74,18 @@ public partial class MainWindow : Window
             FinishDownloadProgress();
             launcherLog.Dispose();
         };
+    }
+
+    private void UpdateTitleBarPosition()
+    {
+        var left = LauncherNavigation.DisplayMode switch
+        {
+            NavigationViewDisplayMode.Minimal => 100,
+            _ when LauncherNavigation.IsPaneOpen => 48,
+            _ => LauncherNavigation.CompactPaneLength + 24,
+        };
+        WindowTitleIdentity.Margin = new Thickness(left - 48, 0, 0, 0);
+        UpdateBackButton();
     }
 
     private void UpdateTrayTooltip()

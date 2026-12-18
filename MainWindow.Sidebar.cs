@@ -12,18 +12,49 @@ public partial class MainWindow
 {
     private int? configuredPort;
     private bool savingPort;
+    private readonly Stack<NavigationViewItem> navigationHistory = new();
+    private NavigationViewItem? currentNavigationItem;
 
     private bool CanSavePort => state == UiState.Ready && serverInstalled && Session is null && !savingPort;
 
     private void OnNavigationSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         var selected = args.SelectedItem as NavigationViewItem;
+        if (selected is not null && selected != currentNavigationItem)
+        {
+            if (currentNavigationItem is not null)
+                navigationHistory.Push(currentNavigationItem);
+            currentNavigationItem = selected;
+        }
         var showMonitor = selected == MonitorNavigationItem;
         var showSettings = selected == SettingsNavigationItem;
         HomeView.Visibility = showMonitor || showSettings ? Visibility.Collapsed : Visibility.Visible;
         MonitorView.Visibility = showMonitor ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = showSettings ? Visibility.Visible : Visibility.Collapsed;
+        UpdateBackButton();
         UpdateMonitor();
+    }
+
+    private bool IsNavigationOverlayOpen => LauncherNavigation.IsPaneOpen &&
+        LauncherNavigation.DisplayMode != NavigationViewDisplayMode.Expanded;
+
+    private void UpdateBackButton() =>
+        WindowBackButton.IsEnabled = navigationHistory.Count > 0 || IsNavigationOverlayOpen;
+
+    private void OnNavigateBack(object sender, RoutedEventArgs e)
+    {
+        if (IsNavigationOverlayOpen)
+        {
+            LauncherNavigation.IsPaneOpen = false;
+            return;
+        }
+
+        if (navigationHistory.TryPop(out var previous))
+        {
+            currentNavigationItem = previous;
+            LauncherNavigation.SelectedItem = previous;
+            UpdateBackButton();
+        }
     }
 
     private void LoadPortSettings()
