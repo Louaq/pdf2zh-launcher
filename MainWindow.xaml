@@ -77,10 +77,15 @@
                         <TextBlock Text="运行日志" FontWeight="SemiBold" VerticalAlignment="Center" />
                         <TextBox Grid.Row="1" x:Name="LogText" IsReadOnly="True" AcceptsReturn="True"
                                  AutomationProperties.Name="运行日志" FontFamily="Consolas" FontSize="13"
-                                 BorderThickness="1,1,1,0" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                 Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                 BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
+                                 TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto">
                             <TextBox.Resources>
+                                <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="{ThemeResource ControlStrokeColorDefault}" />
                                 <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="{ThemeResource ControlStrokeColorDefault}" />
-                                <Thickness x:Key="TextControlBorderThemeThicknessFocused">1,1,1,0</Thickness>
+                                <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+                                <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="{ThemeResource ControlFillColorDefault}" />
+                                <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="{ThemeResource ControlFillColorDefault}" />
                             </TextBox.Resources>
                         </TextBox>
                     </Grid>
