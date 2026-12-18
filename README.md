@@ -1,6 +1,6 @@
 # PDF2zh Server Windows 启动器
 
-独立的 Windows x64 WinUI 3 项目，使用 Windows App SDK。发布包在启动器旁的 `server` 目录内提供 Zotero PDF2zh Server 4.3.4 程序文件，现有 Zotero 插件通过原有端口发现和翻译协议连接。
+独立的 Windows x64 WinUI 3 项目，使用 Windows App SDK。发布包在启动器旁的 `server` 目录内提供 Zotero PDF2zh Server 4.3.5 程序文件，现有 Zotero 插件通过原有端口发现和翻译协议连接。
 
 ## 使用
 
