@@ -7,11 +7,14 @@
         <NavigationView x:Name="LauncherNavigation" PaneDisplayMode="Auto"
                         CompactModeThresholdWidth="0" ExpandedModeThresholdWidth="820" OpenPaneLength="224"
                         IsBackButtonVisible="Collapsed" IsSettingsVisible="False" AlwaysShowHeader="False"
-                        IsTitleBarAutoPaddingEnabled="True">
+                        IsTitleBarAutoPaddingEnabled="False">
             <NavigationView.Resources>
                 <Thickness x:Key="NavigationViewContentGridBorderThickness">1,0,0,0</Thickness>
                 <Thickness x:Key="NavigationViewMinimalContentGridBorderThickness">0</Thickness>
                 <CornerRadius x:Key="NavigationViewContentGridCornerRadius">0</CornerRadius>
+                <Thickness x:Key="NavigationViewButtonHolderGridMargin">0,48,0,4</Thickness>
+                <Thickness x:Key="NavigationViewPaneContentGridMargin">-1,47,-1,3</Thickness>
+                <Thickness x:Key="NavigationViewContentPresenterMargin">0,44,0,0</Thickness>
             </NavigationView.Resources>
             <NavigationView.MenuItems>
                 <NavigationViewItem x:Name="HomeNavigationItem" Content="主页" Icon="Home" />
@@ -338,8 +341,8 @@
 
             </Grid>
         </NavigationView>
-        <Grid x:Name="WindowTitleBar" Height="32" VerticalAlignment="Top" Background="Transparent">
-            <StackPanel Orientation="Horizontal" Spacing="6" Margin="8,0,0,0" VerticalAlignment="Center">
+        <Grid x:Name="WindowTitleBar" Height="44" VerticalAlignment="Top" Background="Transparent">
+            <StackPanel Orientation="Horizontal" Spacing="12" Margin="16,0,0,0" VerticalAlignment="Center">
                 <Image Width="16" Height="16" Source="ms-appx:///Assets/Launcher.png"
                        AutomationProperties.AccessibilityView="Raw" />
                 <TextBlock Text="PDF2zh Server" FontSize="12" VerticalAlignment="Center" />
