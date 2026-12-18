@@ -38,6 +38,13 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         SystemBackdrop = new MicaBackdrop();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(WindowTitleBar);
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            AppWindow.TitleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
+            AppWindow.TitleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
+        }
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Launcher.ico");
         if (File.Exists(iconPath))
             AppWindow.SetIcon(iconPath);
