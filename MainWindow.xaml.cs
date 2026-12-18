@@ -96,10 +96,11 @@ public partial class MainWindow : Window
         try
         {
             launcherUpdates.ReadCurrentVersion();
+            LauncherUpdateVersionText.Text = $"当前版本：{launcherUpdates.CurrentVersion?.ToString() ?? "未知版本"}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            LogError("读取启动器版本失败", ex);
+            ReportUpdateError(LauncherUpdateStatusText, "读取启动器版本失败", ex);
         }
         logFlushTimer = DispatcherQueue.CreateTimer();
         logFlushTimer.Interval = TimeSpan.FromMilliseconds(LauncherConfig.LogFlushIntervalMilliseconds);
@@ -129,11 +130,14 @@ public partial class MainWindow : Window
     {
         if (state == UiState.Updating || savingPort || launcherUpdates.IsBusy)
             return;
-        var reportDownload = CreateDownloadProgressLogger("launcher-update", "启动器更新：");
+        var reporting = true;
+        var reportDownload = CreateUpdateDownloadReporter(LauncherUpdateDownload, LauncherUpdateProgress,
+            LauncherUpdateProgressText, () => reporting);
         try
         {
             if (await launcherUpdates.RunAsync(CanInstallLauncherUpdate, RefreshLauncherUpdateUi,
-                    page => LauncherReleaseLink.NavigateUri = page, LogLauncherUpdate, reportDownload,
+                    page => LauncherReleaseLink.NavigateUri = page,
+                    message => ReportUpdateStatus(LauncherUpdateStatusText, "启动器更新", message), reportDownload,
                     launcherLifetime.Token))
             {
                 closeAfterStop = true;
@@ -145,12 +149,13 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            FinishDownloadProgress("launcher-update");
-            LogError("启动器更新失败", ex);
+            ReportUpdateError(LauncherUpdateStatusText, "启动器更新失败", ex);
         }
         finally
         {
-            FinishDownloadProgress("launcher-update");
+            reporting = false;
+            if (!closed)
+                LauncherUpdateDownload.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -200,17 +205,20 @@ public partial class MainWindow : Window
 
     private void ShowInstalledVersion()
     {
-        var serverVersion = $"内置 Server {ManagedServer.InstalledVersion?.ToString() ?? "未知版本"}";
+        var installedServer = ManagedServer.InstalledVersion?.ToString() ?? "未知版本";
+        var serverVersion = $"内置 Server {installedServer}";
+        ServerUpdateVersionText.Text = $"当前版本：{installedServer}";
         var mode = launcherUpdates.IsInstalled ? "安装版" : "便携版";
         ServerVersionText.Text = launcherUpdates.CurrentVersion is { } launcher
             ? $"{mode} v{launcher} · {serverVersion}"
             : $"{mode} · {serverVersion}";
     }
 
-    private Action<string, long, long> CreateDownloadProgressLogger(string key, string prefix = "")
+    private Action<string, long, long> CreateUpdateDownloadReporter(FrameworkElement container, ProgressBar progress,
+        TextBlock detailText, Func<bool> isActive)
     {
         (long Received, long Total)? previous = null;
-        return (label, received, total) =>
+        return (_, received, total) =>
         {
             if (previous == (received, total))
                 return;
@@ -219,8 +227,12 @@ public partial class MainWindow : Window
             var detail = total > 0 ? $"{FormatBytes(received)} / {FormatBytes(total)}" : FormatBytes(received);
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (!closed)
-                    UpdateDownloadProgress(key, prefix + label, percent, detail);
+                if (closed || !isActive())
+                    return;
+                progress.IsIndeterminate = percent is null;
+                progress.Value = percent ?? 0;
+                detailText.Text = percent is { } amount ? $"{amount:0}%  {detail}" : $"下载中  {detail}";
+                container.Visibility = Visibility.Visible;
             });
         };
     }
@@ -237,9 +249,24 @@ public partial class MainWindow : Window
         return $"{bytes / (Kilobyte * Kilobyte * Kilobyte):0.00} GB";
     }
 
-    private void LogLauncherUpdate(string message)
+    private void ReportUpdateStatus(TextBlock status, string context, string message)
     {
-        AppendLog($"启动器更新：{message}");
+        if (!closed)
+        {
+            status.Text = message;
+            status.Visibility = Visibility.Visible;
+        }
+        launcherLog.Write($"{context}：{message}");
+    }
+
+    private void ReportUpdateError(TextBlock status, string context, Exception exception)
+    {
+        if (!closed)
+        {
+            status.Text = $"{context}：{exception.Message}";
+            status.Visibility = Visibility.Visible;
+        }
+        launcherLog.Write($"{context}：{exception}");
     }
 
     private async void OnUpdateServer(object sender, RoutedEventArgs e)
@@ -247,26 +274,34 @@ public partial class MainWindow : Window
         if (state != UiState.Ready || !serverInstalled || Session is not null || launcherUpdates.IsBusy || savingPort)
             return;
         ApplyState(UiState.Updating);
-        AppendLog("同步 Server 上游：正在检查本机 Server…");
+        const string context = "同步 Server 上游";
+        ReportUpdateStatus(ServerUpdateStatusText, context, "正在检查本机 Server…");
 
-        void Report(string message) => DispatcherQueue.TryEnqueue(() => AppendLog(message));
-        var reportDownload = CreateDownloadProgressLogger("server-update");
+        var reporting = true;
+        void Report(string message) => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!closed && reporting)
+                ReportUpdateStatus(ServerUpdateStatusText, context, message);
+        });
+        var reportDownload = CreateUpdateDownloadReporter(ServerUpdateDownload, ServerUpdateProgress,
+            ServerUpdateProgressText, () => reporting);
 
         try
         {
             var result = await Task.Run(() => ManagedServer.UpdateAsync(Report,
                 (received, total) => reportDownload("正在下载 Server 更新", received, total)));
-            AppendLog(result);
+            ReportUpdateStatus(ServerUpdateStatusText, context, result);
             ShowInstalledVersion();
         }
         catch (Exception ex)
         {
-            FinishDownloadProgress("server-update");
-            LogError("同步 Server 上游失败", ex);
+            ReportUpdateError(ServerUpdateStatusText, "同步 Server 上游失败", ex);
         }
         finally
         {
-            FinishDownloadProgress("server-update");
+            reporting = false;
+            if (!closed)
+                ServerUpdateDownload.Visibility = Visibility.Collapsed;
             ReturnToReady();
         }
     }

@@ -16,7 +16,7 @@
 
 ## 同步上游更新
 
-停止正在运行的 Server 后，点击「同步上游更新」。同步会更新 Server 程序，发布包内的 Python 环境按自己的版本维护。启动器从上游 GitHub 正式发布读取版本和 `server.zip`，校验 SHA-256 后替换程序文件，并清理上一版文件清单记录的过期文件。更新失败或中断时，启动器使用备份恢复程序文件和更新前的清单。用户配置、翻译结果、日志和本地环境保存在内置 Server 目录，旧外部目录里的译文也可继续从原路径访问。
+停止正在运行的 Server 后，在「设置」的「更新」区域找到「内置 Server 更新」，点击「检查更新」。同步会更新 Server 程序，发布包内的 Python 环境按自己的版本维护。启动器从上游 GitHub 正式发布读取版本和 `server.zip`，校验 SHA-256 后替换程序文件，并清理上一版文件清单记录的过期文件。更新失败或中断时，启动器使用备份恢复程序文件和更新前的清单。用户配置、翻译结果、日志和本地环境保存在内置 Server 目录，旧外部目录里的译文也可继续从原路径访问。检查结果和下载进度显示在对应的设置项中。
 
 ## 发布
 
@@ -31,8 +31,8 @@ Windows x64 自包含发布包默认位于项目根目录的 `publish`，可用 
 
 ## GitHub 安装版和便携版
 
-- 安装版下载 `Pdf2zh-Launcher-v版本-win-x64-setup.exe`。安装到当前 Windows 用户目录，并在桌面创建「PDF2zh Launcher」快捷方式。点击「检查启动器更新」可查询 GitHub 最新正式版本。下载并校验安装包后，会等内置 Server 停止，再静默更新并重新打开启动器。内置 Server 的配置和译文保存在原目录。
-- 便携版下载 `Pdf2zh-Launcher-v版本-win-x64-portable.zip`。完整解压后运行 `Pdf2zh.Launcher.exe`。点击「检查启动器更新」可查看 GitHub 最新版本，升级时从发布页手动下载新版 ZIP。安装版也可以手动检查，并会显示当前版本、下载中或等待安装等状态。界面中的「同步 Server 上游」用于更新内置 Server。
+- 安装版下载 `Pdf2zh-Launcher-v版本-win-x64-setup.exe`。安装到当前 Windows 用户目录，并在桌面创建「PDF2zh Launcher」快捷方式。在「设置」的「启动器更新」项点击「检查更新」可查询 GitHub 最新正式版本。下载并校验安装包后，会等内置 Server 停止，再静默更新并重新打开启动器。内置 Server 的配置和译文保存在原目录。
+- 便携版下载 `Pdf2zh-Launcher-v版本-win-x64-portable.zip`。完整解压后运行 `Pdf2zh.Launcher.exe`。在「设置」中检查启动器更新可查看 GitHub 最新版本，升级时从发布页手动下载新版 ZIP。安装版也会在对应设置项显示当前版本、下载中或等待安装等状态。
 
 两种文件及对应的 SHA-256 校验文件都在 [GitHub Releases](https://github.com/Louaq/pdf2zh-launcher/releases) 发布。
 每次推送到 `main` 时，GitHub Actions 会构建 Windows x64 自包含版本，并用 Inno Setup 生成安装程序。两个包都完成后，工作流自动增加补丁版本、创建标签并发布。重复运行同一提交会复用已有的版本标签。

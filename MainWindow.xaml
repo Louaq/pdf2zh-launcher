@@ -28,7 +28,6 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Image Width="48" Height="48" Source="ms-appx:///Assets/Launcher.png"
                                AutomationProperties.AccessibilityView="Raw" />
@@ -36,11 +35,6 @@
                             <TextBlock Text="PDF2zh Server" FontSize="26" FontWeight="SemiBold" />
                             <TextBlock Text="PDF2zh Next · 本地翻译服务"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Button x:Name="LauncherUpdateButton" Content="检查启动器更新" Click="OnCheckLauncherUpdate" />
-                            <Button x:Name="UpdateButton" Content="同步 Server 上游"
-                                    IsEnabled="False" Click="OnUpdateServer" />
                         </StackPanel>
                     </Grid>
 
@@ -69,20 +63,14 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- 运行日志：包含启动准备与更新的结果 -->
+                    <!-- 运行日志 -->
                     <Grid Grid.Row="2" RowSpacing="8">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
                         <TextBlock Text="运行日志" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <HyperlinkButton x:Name="LauncherReleaseLink" Grid.Column="1" Content="GitHub 发布页"
-                                         Padding="4,0" />
-                        <TextBox Grid.Row="1" Grid.ColumnSpan="2" x:Name="LogText" IsReadOnly="True" AcceptsReturn="True"
+                        <TextBox Grid.Row="1" x:Name="LogText" IsReadOnly="True" AcceptsReturn="True"
                                  AutomationProperties.Name="运行日志" FontFamily="Consolas" FontSize="13"
                                  TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto" />
                     </Grid>
@@ -176,14 +164,22 @@
                 </Grid>
 
                 <ScrollViewer x:Name="SettingsView" Visibility="Collapsed" HorizontalScrollMode="Disabled"
-                              VerticalScrollBarVisibility="Auto" Padding="28,24">
-                    <StackPanel MaxWidth="680" HorizontalAlignment="Left" Spacing="14">
+                              VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch" Padding="28,24">
+                    <StackPanel HorizontalAlignment="Stretch" Spacing="14">
+                        <StackPanel.Resources>
+                            <Style x:Key="SettingsCardStyle" TargetType="Border">
+                                <Setter Property="Padding" Value="18,14" />
+                                <Setter Property="CornerRadius" Value="6" />
+                                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                <Setter Property="BorderThickness" Value="1" />
+                                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                            </Style>
+                        </StackPanel.Resources>
                         <TextBlock Text="设置" FontSize="26" FontWeight="SemiBold" />
                         <TextBlock Text="启动与窗口" FontWeight="SemiBold" Margin="0,4,0,0" />
-                        <Border Padding="18,14" CornerRadius="8"
-                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                            <StackPanel Spacing="16">
+                        <StackPanel Spacing="4">
+                            <Border Style="{StaticResource SettingsCardStyle}">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -194,10 +190,11 @@
                                         <TextBlock Text="开启后保留托盘图标并继续运行 Server。关闭此选项后，关闭窗口会退出启动器，运行中的 Server 将先提示确认停止。"
                                                    TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="CloseToTraySwitch" Grid.Column="1" VerticalAlignment="Center"
+                                    <ToggleSwitch x:Name="CloseToTraySwitch" Grid.Column="1" VerticalAlignment="Center" MinWidth="0"
                                                   OnContent="开启" OffContent="关闭" AutomationProperties.Name="关闭窗口时隐藏到系统托盘" />
                                 </Grid>
-                                <Rectangle Height="1" Fill="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            </Border>
+                            <Border Style="{StaticResource SettingsCardStyle}">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -208,51 +205,103 @@
                                         <TextBlock Text="下次打开启动器时自动准备并启动本地翻译服务。"
                                                    TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="AutoStartServerSwitch" Grid.Column="1" VerticalAlignment="Center"
+                                    <ToggleSwitch x:Name="AutoStartServerSwitch" Grid.Column="1" VerticalAlignment="Center" MinWidth="0"
                                                   OnContent="开启" OffContent="关闭" AutomationProperties.Name="打开启动器时自动启动 Server" />
                                 </Grid>
-                            </StackPanel>
-                        </Border>
+                            </Border>
+                        </StackPanel>
                         <TextBlock Text="端口与 Zotero" FontWeight="SemiBold" Margin="0,4,0,0" />
-                        <Border Padding="18,14" CornerRadius="8"
-                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                            <StackPanel Spacing="10">
-                                <Grid ColumnSpacing="8">
+                        <StackPanel Spacing="4">
+                            <Border Style="{StaticResource SettingsCardStyle}">
+                                <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="PortInput" Header="Server 端口" PlaceholderText="自动" MinWidth="160"
-                                             InputScope="Number" IsEnabled="False" />
-                                    <Button x:Name="SavePortButton" Grid.Column="1" Content="保存" VerticalAlignment="Bottom"
-                                            IsEnabled="False" Click="OnSavePort" />
+                                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock Text="Server 端口" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="PortStatusText" Text="留空后保存可恢复自动端口。" FontSize="12" TextWrapping="Wrap"
+                                                   AutomationProperties.LiveSetting="Polite"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <TextBox x:Name="PortInput" PlaceholderText="自动" Width="112" MinWidth="0"
+                                                 AutomationProperties.Name="Server 端口" InputScope="Number" IsEnabled="False" />
+                                        <Button x:Name="SavePortButton" Content="保存" IsEnabled="False" Click="OnSavePort" />
+                                    </StackPanel>
                                 </Grid>
-                                <TextBlock x:Name="PortStatusText" Text="留空后保存可恢复自动端口。" FontSize="12" TextWrapping="Wrap"
-                                           AutomationProperties.LiveSetting="Polite"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <Grid ColumnSpacing="12">
+                            </Border>
+                            <Border Style="{StaticResource SettingsCardStyle}">
+                                <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="4">
+                                    <StackPanel Spacing="4" VerticalAlignment="Center">
                                         <TextBlock x:Name="ZoteroAddressLabel" Text="Zotero 服务地址" FontWeight="SemiBold" />
                                         <TextBlock x:Name="AddressText" Text="启动 Server 后显示实际地址。" TextWrapping="Wrap"
                                                    IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock x:Name="AddressCopyStatus" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"
+                                                   AutomationProperties.LiveSetting="Polite" />
                                     </StackPanel>
                                     <Button x:Name="CopyAddressButton" Grid.Column="1" Content="复制地址" VerticalAlignment="Center"
                                             IsEnabled="False" Click="OnCopyAddress" />
                                 </Grid>
-                                <TextBlock x:Name="AddressCopyStatus" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"
-                                           AutomationProperties.LiveSetting="Polite" />
-                            </StackPanel>
-                        </Border>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="更新" FontWeight="SemiBold" Margin="0,4,0,0" />
+                        <StackPanel Spacing="4">
+                            <Border Style="{StaticResource SettingsCardStyle}">
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock Text="启动器更新" FontWeight="SemiBold" />
+                                            <TextBlock x:Name="LauncherUpdateVersionText" Text="当前启动器版本" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock x:Name="LauncherUpdateStatusText" TextWrapping="Wrap" Visibility="Collapsed"
+                                                       AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <HyperlinkButton x:Name="LauncherReleaseLink" Content="GitHub 发布页" Padding="0,0" HorizontalAlignment="Left" />
+                                        </StackPanel>
+                                        <Button x:Name="LauncherUpdateButton" Grid.Column="1" Content="检查更新" VerticalAlignment="Center"
+                                                AutomationProperties.Name="检查启动器更新" Click="OnCheckLauncherUpdate" />
+                                    </Grid>
+                                    <StackPanel x:Name="LauncherUpdateDownload" Spacing="6" Visibility="Collapsed">
+                                        <ProgressBar x:Name="LauncherUpdateProgress" Maximum="100" AutomationProperties.Name="启动器下载进度" />
+                                        <TextBlock x:Name="LauncherUpdateProgressText" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SettingsCardStyle}">
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock Text="内置 Server 更新" FontWeight="SemiBold" />
+                                            <TextBlock x:Name="ServerUpdateVersionText" Text="当前 Server 版本" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock x:Name="ServerUpdateStatusText" Text="停止 Server 后可检查并同步上游版本。" TextWrapping="Wrap"
+                                                       AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                        <Button x:Name="UpdateButton" Grid.Column="1" Content="检查更新" VerticalAlignment="Center"
+                                                AutomationProperties.Name="检查上游 Server 更新" IsEnabled="False" Click="OnUpdateServer" />
+                                    </Grid>
+                                    <StackPanel x:Name="ServerUpdateDownload" Spacing="6" Visibility="Collapsed">
+                                        <ProgressBar x:Name="ServerUpdateProgress" Maximum="100" AutomationProperties.Name="Server 下载进度" />
+                                        <TextBlock x:Name="ServerUpdateProgressText" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
                         <TextBlock Text="运行日志" FontWeight="SemiBold" Margin="0,4,0,0" />
-                        <Border Padding="18,14" CornerRadius="8"
-                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                        <Border Style="{StaticResource SettingsCardStyle}">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -263,7 +312,7 @@
                                     <TextBlock Text="位于日志底部时，自动跟随新日志和下载进度。"
                                                TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="AutoScrollLogSwitch" Grid.Column="1" VerticalAlignment="Center"
+                                <ToggleSwitch x:Name="AutoScrollLogSwitch" Grid.Column="1" VerticalAlignment="Center" MinWidth="0"
                                               OnContent="开启" OffContent="关闭" AutomationProperties.Name="自动滚动日志" />
                             </Grid>
                         </Border>
