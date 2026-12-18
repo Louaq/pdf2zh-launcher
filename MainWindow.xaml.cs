@@ -529,7 +529,7 @@ public partial class MainWindow : Window
     {
         const int width = 20;
         var filled = percent is { } value ? (int)(value * width / 100) : 0;
-        var bar = new string('█', filled) + new string('░', width - filled);
+        var bar = new string('█', filled) + new string('▌', width - filled);
         var status = percent is { } amount ? $"{(int)amount,3}%" : "下载中";
         var line = $"{label} [{bar}] {status}";
         if (!string.IsNullOrWhiteSpace(detail))
