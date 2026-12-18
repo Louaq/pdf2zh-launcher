@@ -498,11 +498,13 @@ public partial class MainWindow : Window
             return false;
         ApplyState(UiState.Stopping);
         StatusText.Text = "正在停止 Server…";
+        AppendLog("正在停止 Server…");
         try
         {
             var stopped = await target.StopAsync();
             sessions.Release(target);
             StatusText.Text = stopped ? "Server 已停止。" : "已断开 Server 连接。";
+            AppendLog(StatusText.Text);
             ReturnToReady();
             return true;
         }

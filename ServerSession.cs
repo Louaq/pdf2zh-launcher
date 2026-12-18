@@ -181,7 +181,7 @@ internal sealed class ServerSession : IDisposable
             var ids = await ReadActiveTaskIdsAsync(baseAddress, token).ConfigureAwait(false);
             if (ids.Count == 0)
                 return;
-            log($"正在停止 Server：等待或取消 {ids.Count} 个进行中的任务…");
+            onOutput(this, $"正在停止 Server：等待或取消 {ids.Count} 个进行中的任务…");
             foreach (var id in ids)
             {
                 if (ServerListener.Identify(baseAddress.Port) != connected.Listener)
@@ -204,7 +204,7 @@ internal sealed class ServerSession : IDisposable
         }
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or JsonException or IOException or InvalidOperationException)
         {
-            log("无法确认 Server 任务已取消：" + ex.Message);
+            onOutput(this, "无法确认 Server 任务已取消：" + ex.Message);
         }
     }
 
