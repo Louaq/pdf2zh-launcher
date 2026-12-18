@@ -31,7 +31,7 @@ public partial class MainWindow : Window
     private bool closeAfterStop;
     private bool closePromptOpen;
     private bool logScrollQueued;
-    private ScrollViewer? logScrollViewer;
+    private long logScrollAnimationDeadline;
     private bool closed;
 
     public MainWindow()
@@ -661,7 +661,10 @@ public partial class MainWindow : Window
     private void FlushLogBuffer()
     {
         if (pendingLogLines.Count == 0 && !downloadLogChanged)
+        {
+            QueueLogScrollToBottom();
             return;
+        }
         if (pendingLogLines.Count > 0)
             logHistory += string.Join(Environment.NewLine, pendingLogLines) + Environment.NewLine;
         pendingLogLines.Clear();
@@ -674,34 +677,44 @@ public partial class MainWindow : Window
         var combined = logHistory + progress;
         if (combined.Length > LauncherConfig.MaxLogCharacters)
             combined = combined[^LauncherConfig.MaxLogCharacters..];
-        logScrollViewer ??= FindLogScrollViewer(LogText);
-        var follow = preferences.AutoScrollLog && (logScrollViewer is null ||
-                     logScrollViewer.ScrollableHeight - logScrollViewer.VerticalOffset < 20);
         LogText.Text = combined;
-        if (follow && !logScrollQueued)
-        {
-            logScrollQueued = true;
-            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-            {
-                logScrollQueued = false;
-                if (!preferences.AutoScrollLog)
-                    return;
-                logScrollViewer ??= FindLogScrollViewer(LogText);
-                logScrollViewer?.ChangeView(null, logScrollViewer.ScrollableHeight, null, true);
-            });
-        }
+        QueueLogScrollToBottom(contentChanged: true);
     }
 
-    private static ScrollViewer? FindLogScrollViewer(DependencyObject element)
+    private void QueueLogScrollToBottom(bool contentChanged = false)
     {
-        if (element is ScrollViewer viewer)
-            return viewer;
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+        if (closed || !preferences.AutoScrollLog || HomeView.Visibility != Visibility.Visible)
         {
-            if (FindLogScrollViewer(VisualTreeHelper.GetChild(element, i)) is { } child)
-                return child;
+            logScrollAnimationDeadline = 0;
+            return;
         }
-        return null;
+        if (logScrollQueued)
+            return;
+        if (!contentChanged && LogScrollViewer.ScrollableHeight - LogScrollViewer.VerticalOffset < 0.5)
+            return;
+
+        logScrollQueued = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            logScrollQueued = false;
+            if (closed || !preferences.AutoScrollLog || HomeView.Visibility != Visibility.Visible)
+                return;
+
+            var target = LogScrollViewer.ScrollableHeight;
+            if (target - LogScrollViewer.VerticalOffset < 0.5 ||
+                Environment.TickCount64 < logScrollAnimationDeadline)
+                return;
+
+            // Finish the current animation before scrolling to a newer target.
+            logScrollAnimationDeadline = Environment.TickCount64 + 750;
+            if (!LogScrollViewer.ChangeView(null, target, null, disableAnimation: false))
+                logScrollAnimationDeadline = 0;
+        });
+    }
+
+    private void OnLogScrollViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (!e.IsIntermediate)
+            logScrollAnimationDeadline = 0;
     }
 
     private void HandleServerOutput(string? line)

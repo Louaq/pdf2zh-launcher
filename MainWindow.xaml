@@ -78,19 +78,17 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
                         <TextBlock Text="运行日志" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="1" x:Name="LogText" IsReadOnly="True" AcceptsReturn="True"
-                                 AutomationProperties.Name="运行日志" FontFamily="Consolas" FontSize="13"
-                                 Background="{ThemeResource ControlFillColorDefaultBrush}"
-                                 BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
-                                 TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto">
-                            <TextBox.Resources>
-                                <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="{ThemeResource ControlStrokeColorDefault}" />
-                                <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="{ThemeResource ControlStrokeColorDefault}" />
-                                <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
-                                <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="{ThemeResource ControlFillColorDefault}" />
-                                <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="{ThemeResource ControlFillColorDefault}" />
-                            </TextBox.Resources>
-                        </TextBox>
+                        <Border Grid.Row="1" CornerRadius="4"
+                                Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                            <ScrollViewer x:Name="LogScrollViewer" HorizontalScrollMode="Disabled"
+                                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                                          ZoomMode="Disabled" ViewChanged="OnLogScrollViewChanged">
+                                <TextBlock x:Name="LogText" Margin="11,6" IsTextSelectionEnabled="True"
+                                           AutomationProperties.Name="运行日志" FontFamily="Consolas" FontSize="13"
+                                           TextWrapping="Wrap" />
+                            </ScrollViewer>
+                        </Border>
                     </Grid>
                 </Grid>
 
