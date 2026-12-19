@@ -7,6 +7,7 @@ internal sealed record LauncherPreferences
 {
     public LauncherPreferences() { }
 
+    public string Language { get; init; } = "zh-CN";
     public bool CloseToTray { get; init; }
     public bool AutoStartServer { get; init; }
     public bool AutoScrollLog { get; init; } = true;

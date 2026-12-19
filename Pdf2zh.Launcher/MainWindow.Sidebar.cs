@@ -63,15 +63,15 @@ public partial class MainWindow
         {
             configuredPort = ServerPortSettings.Read(ManagedServer.DirectoryPath);
             PortInput.Text = configuredPort?.ToString(CultureInfo.InvariantCulture) ?? "";
-            PortStatusText.Text = "留空后保存可恢复自动端口。";
+            SetMessage(PortStatusText, "留空后保存可恢复自动端口。");
         }
         catch (InvalidDataException ex)
         {
-            PortStatusText.Text = ex.Message;
+            SetMessage(PortStatusText, ex.Message);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            PortStatusText.Text = "无法读取端口设置，请检查 Server 目录。";
+            SetMessage(PortStatusText, "无法读取端口设置，请检查 Server 目录。");
             LogError("读取端口设置失败", ex);
         }
     }
@@ -83,9 +83,9 @@ public partial class MainWindow
 
         var connected = sessions.Endpoint is not null;
         var address = ZoteroAddress;
-        ZoteroAddressLabel.Text = connected ? "Zotero 当前服务地址" :
-            address is not null ? "Zotero 配置地址" : "Zotero 服务地址";
-        var display = address ?? "启动 Server 后显示实际地址。";
+        SetMessage(ZoteroAddressLabel, connected ? "Zotero 当前服务地址" :
+            address is not null ? "Zotero 配置地址" : "Zotero 服务地址");
+        var display = address ?? UiText.Get("启动 Server 后显示实际地址。");
         if (AddressText.Text != display)
         {
             AddressText.Text = display;
@@ -107,14 +107,14 @@ public partial class MainWindow
         {
             if (!ServerPortSettings.TryParse(PortInput.Text, out var number))
             {
-                PortStatusText.Text = "请输入 1 到 65535，或留空使用自动端口。";
+                SetMessage(PortStatusText, "请输入 1 到 65535，或留空使用自动端口。");
                 return;
             }
             port = number;
         }
 
         savingPort = true;
-        PortStatusText.Text = "正在检查并保存端口…";
+        SetMessage(PortStatusText, "正在检查并保存端口…");
         UpdateUi();
         try
         {
@@ -123,7 +123,7 @@ public partial class MainWindow
                 return;
             configuredPort = port;
             PortInput.Text = port?.ToString(CultureInfo.InvariantCulture) ?? "";
-            PortStatusText.Text = port.HasValue ? "固定端口将在下次启动时生效。" : "已恢复自动端口。";
+            SetMessage(PortStatusText, port.HasValue ? "固定端口将在下次启动时生效。" : "已恢复自动端口。");
         }
         catch (OperationCanceledException) when (launcherLifetime.IsCancellationRequested)
         {
@@ -132,7 +132,7 @@ public partial class MainWindow
         {
             if (!closed)
             {
-                PortStatusText.Text = ex is InvalidOperationException ? ex.Message : "无法保存端口设置，请查看运行日志。";
+                SetMessage(PortStatusText, ex is InvalidOperationException ? ex.Message : "无法保存端口设置，请查看运行日志。");
                 LogError("保存端口设置失败", ex);
             }
         }
@@ -157,11 +157,11 @@ public partial class MainWindow
             data.SetText(address);
             Clipboard.SetContent(data);
             Clipboard.Flush();
-            AddressCopyStatus.Text = "已复制。";
+            SetMessage(AddressCopyStatus, "已复制。");
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
         {
-            AddressCopyStatus.Text = "复制失败，可选中文本后手动复制。";
+            SetMessage(AddressCopyStatus, "复制失败，可选中文本后手动复制。");
             LogError("写入剪贴板失败", ex);
         }
         AddressCopyStatus.Visibility = Visibility.Visible;

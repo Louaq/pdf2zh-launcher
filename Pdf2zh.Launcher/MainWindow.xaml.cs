@@ -118,7 +118,7 @@ public partial class MainWindow : Window
         try
         {
             launcherUpdates.ReadCurrentVersion();
-            LauncherUpdateVersionText.Text = $"当前版本：{launcherUpdates.CurrentVersion?.ToString() ?? "未知版本"}";
+            SetMessage(LauncherUpdateVersionText, "当前版本：{0}", launcherUpdates.CurrentVersion?.ToString() ?? "未知版本");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -192,19 +192,19 @@ public partial class MainWindow : Window
         if (serverInstalled || state is not (UiState.Preparing or UiState.Ready))
             return;
         ApplyState(UiState.Preparing);
-        StatusText.Text = "正在准备内置 Server…";
+        SetMessage(StatusText, "正在准备内置 Server…");
         try
         {
             await Task.Run(ManagedServer.EnsureInstalled);
             serverInstalled = true;
             ShowInstalledVersion();
-            StatusText.Text = "点击「启动 Server」运行内置环境。";
+            SetMessage(StatusText, "点击「启动 Server」运行内置环境。");
         }
         catch (Exception ex)
         {
             serverInstalled = false;
             LogError("准备内置 Server 失败", ex);
-            StatusText.Text = "内置 Server 准备失败，可点击「重试准备」。";
+            SetMessage(StatusText, "内置 Server 准备失败，可点击「重试准备」。");
         }
         finally
         {
@@ -228,12 +228,10 @@ public partial class MainWindow : Window
     private void ShowInstalledVersion()
     {
         var installedServer = ManagedServer.InstalledVersion?.ToString() ?? "未知版本";
-        var serverVersion = $"内置 Server {installedServer}";
-        ServerUpdateVersionText.Text = $"当前版本：{installedServer}";
+        SetMessage(ServerUpdateVersionText, "当前版本：{0}", installedServer);
         var mode = launcherUpdates.IsInstalled ? "安装版" : "便携版";
-        ServerVersionText.Text = launcherUpdates.CurrentVersion is { } launcher
-            ? $"{mode} v{launcher} · {serverVersion}"
-            : $"{mode} · {serverVersion}";
+        var version = launcherUpdates.CurrentVersion is { } launcher ? $" v{launcher}" : "";
+        SetMessage(ServerVersionText, "{0}{1} · 内置 Server {2}", mode, version, installedServer);
     }
 
     private Action<string, long, long> CreateUpdateDownloadReporter(FrameworkElement container, ProgressBar progress,
@@ -253,7 +251,7 @@ public partial class MainWindow : Window
                     return;
                 progress.IsIndeterminate = percent is null;
                 progress.Value = percent ?? 0;
-                detailText.Text = percent is { } amount ? $"{amount:0}%  {detail}" : $"下载中  {detail}";
+                detailText.Text = percent is { } amount ? $"{amount:0}%  {detail}" : $"{UiText.Get("下载中")}  {detail}";
                 container.Visibility = Visibility.Visible;
             });
         };
@@ -271,11 +269,11 @@ public partial class MainWindow : Window
         return $"{bytes / (Kilobyte * Kilobyte * Kilobyte):0.00} GB";
     }
 
-    private void ReportUpdateStatus(TextBlock status, string context, string message)
+    private void ReportUpdateStatus(TextBlock status, string context, UiMessage message)
     {
         if (!closed)
         {
-            status.Text = message;
+            SetMessage(status, message.Format, message.Args);
             status.Visibility = Visibility.Visible;
         }
         launcherLog.Write($"{context}：{message}");
@@ -285,7 +283,7 @@ public partial class MainWindow : Window
     {
         if (!closed)
         {
-            status.Text = $"{context}：{exception.Message}";
+            SetMessage(status, "{0}：{1}", context, exception.Message);
             status.Visibility = Visibility.Visible;
         }
         launcherLog.Write($"{context}：{exception}");
@@ -300,7 +298,7 @@ public partial class MainWindow : Window
         ReportUpdateStatus(ServerUpdateStatusText, context, "正在检查本机 Server…");
 
         var reporting = true;
-        void Report(string message) => DispatcherQueue.TryEnqueue(() =>
+        void Report(UiMessage message) => DispatcherQueue.TryEnqueue(() =>
         {
             if (!closed && reporting)
                 ReportUpdateStatus(ServerUpdateStatusText, context, message);
@@ -352,9 +350,8 @@ public partial class MainWindow : Window
         RetryPrepareButton.Visibility = state == UiState.Ready && !serverInstalled
             ? Visibility.Visible : Visibility.Collapsed;
         StartButton.IsEnabled = state == UiState.Ready && serverInstalled && !savingPort;
-        StartButton.Content = preparation.Failed ? "重试启动" : "启动 Server";
+        StartButton.Content = UiText.Get(preparation.Failed ? "重试启动" : "启动 Server");
         StopButton.IsEnabled = Session is not null && (state is UiState.Running or UiState.Starting);
-        StopButton.Content = "停止 Server";
         UpdateSidebar();
         UpdateMonitor();
         UpdateTrayTooltip();
@@ -371,7 +368,7 @@ public partial class MainWindow : Window
         AppendLog("开始启动准备。");
         var target = sessions.Create(HandleServerOutput, ApplyEndpoint, OnServerLost, OnManagedServerExited);
         ApplyState(UiState.Starting);
-        StatusText.Text = "正在查找本机 PDF2zh Server…";
+        SetMessage(StatusText, "正在查找本机 PDF2zh Server…");
         try
         {
             var endpoint = await sessions.StartAsync(target);
@@ -385,7 +382,7 @@ public partial class MainWindow : Window
 
             preparation.MarkFailed();
             AppendLog($"Server 未能启动（退出码 {target.ExitCode}）。");
-            StatusText.Text = "Server 未能启动，请查看日志后重试。";
+            SetMessage(StatusText, "Server 未能启动，请查看日志后重试。");
         }
         catch (OperationCanceledException) when (target.StartupCancelled)
         {
@@ -397,7 +394,7 @@ public partial class MainWindow : Window
             if (!ReferenceEquals(Session, target) || state != UiState.Starting)
                 return;
             preparation.MarkFailed();
-            StatusText.Text = "启动失败。可查看日志后重试。";
+            SetMessage(StatusText, "启动失败。可查看日志后重试。");
         }
 
         try
@@ -409,7 +406,7 @@ public partial class MainWindow : Window
             LogError("清理 Server 进程失败", ex);
             if (ReferenceEquals(Session, target) && state == UiState.Starting)
             {
-                StatusText.Text = "启动失败且清理未完成，请重试停止。";
+                SetMessage(StatusText, "启动失败且清理未完成，请重试停止。");
                 ApplyState(UiState.Running);
             }
             return;
@@ -427,7 +424,7 @@ public partial class MainWindow : Window
             return;
         if (Session is { IsManaged: true } && endpoint.IsBundled && preparation.TryMarkServerStarted())
             AppendLog("Server 启动阶段完成。");
-        StatusText.Text = endpoint.Phase switch
+        SetMessage(StatusText, endpoint.Phase switch
         {
             "pending" => "Server 已连接，正在启动资源检查…",
             "engine" => "正在创建或检查默认翻译引擎环境…",
@@ -438,7 +435,7 @@ public partial class MainWindow : Window
                 : "预热失败。请查看日志，或停止后重新启动。首个翻译任务也会重试。",
             "cancelled" => "资源准备已取消。",
             _ => "Server 已连接。",
-        };
+        });
         if (state == UiState.Starting)
             ApplyState(UiState.Running);
         else if (state == UiState.Running)
@@ -455,12 +452,12 @@ public partial class MainWindow : Window
         {
             sessions.Release(current);
             ReturnToReady();
-            StatusText.Text = "Server 已断开。点击「启动 Server」重新连接。";
+            SetMessage(StatusText, "Server 已断开。点击「启动 Server」重新连接。");
         }
         else
         {
             UpdateUi();
-            StatusText.Text = "正在重新连接 Server…";
+            SetMessage(StatusText, "正在重新连接 Server…");
         }
     }
 
@@ -477,7 +474,7 @@ public partial class MainWindow : Window
         {
             ReturnToReady();
         }
-        StatusText.Text = $"Server 已退出（退出码 {exitCode}）。可查看日志后重试。";
+        SetMessage(StatusText, "Server 已退出（退出码 {0}）。可查看日志后重试。", exitCode.ToString());
     }
 
     private async void OnStop(object sender, RoutedEventArgs e)
@@ -497,13 +494,13 @@ public partial class MainWindow : Window
         if (state is not (UiState.Running or UiState.Starting) || Session is not { } target)
             return false;
         ApplyState(UiState.Stopping);
-        StatusText.Text = "正在停止 Server…";
+        SetMessage(StatusText, "正在停止 Server…");
         AppendLog("正在停止 Server…");
         try
         {
             var stopped = await target.StopAsync();
             sessions.Release(target);
-            StatusText.Text = stopped ? "Server 已停止。" : "已断开 Server 连接。";
+            SetMessage(StatusText, stopped ? "Server 已停止。" : "已断开 Server 连接。");
             AppendLog(StatusText.Text);
             ReturnToReady();
             return true;
@@ -511,7 +508,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             LogError("停止 Server 失败", ex);
-            StatusText.Text = "停止失败，请查看日志。";
+            SetMessage(StatusText, "停止失败，请查看日志。");
             if (Session is not null)
             {
                 ApplyState(UiState.Running);
@@ -757,12 +754,12 @@ public partial class MainWindow : Window
         AppendLog($"启动准备 · {label}：{stateText}");
         if (status == "running")
         {
-            StatusText.Text = $"正在准备：{label}…";
+            SetMessage(StatusText, "正在准备：{0}…", label);
         }
         else if (status == "done" && preparation.CurrentStage is null &&
-                 StatusText.Text.StartsWith("正在准备：", StringComparison.Ordinal))
+                 messages[StatusText].Format == "正在准备：{0}…")
         {
-            StatusText.Text = "正在启动 Server…";
+            SetMessage(StatusText, "正在启动 Server…");
         }
     }
 
@@ -801,10 +798,10 @@ public partial class MainWindow : Window
                 var dialog = new ContentDialog
                 {
                     XamlRoot = Root.XamlRoot,
-                    Title = "关闭 PDF2zh Server",
-                    Content = "关闭窗口会停止本次启动的 Server，并中断正在运行的翻译。",
-                    PrimaryButtonText = "停止并关闭",
-                    CloseButtonText = "取消",
+                    Title = UiText.Get("关闭 PDF2zh Server"),
+                    Content = UiText.Get("关闭窗口会停止本次启动的 Server，并中断正在运行的翻译。"),
+                    PrimaryButtonText = UiText.Get("停止并关闭"),
+                    CloseButtonText = UiText.Get("取消"),
                     DefaultButton = ContentDialogButton.Close,
                 };
                 if (await dialog.ShowAsync() == ContentDialogResult.Primary && await StopServerAsync())

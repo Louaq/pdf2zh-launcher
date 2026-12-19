@@ -42,12 +42,12 @@ internal static class TranslationMonitor
         var active = item.TryGetProperty("active", out var activeValue) && activeValue.ValueKind == JsonValueKind.True;
         var status = state switch
         {
-            "queued" or "waiting" or "pending" => "排队中",
-            "processing" or "running" or "translating" => "翻译中",
-            "success" or "completed" => "成功",
-            "failed" or "error" => "失败",
-            "cancelled" or "canceled" => "已取消",
-            _ => active ? "进行中" : "状态未知",
+            "queued" or "waiting" or "pending" => UiText.Get("排队中"),
+            "processing" or "running" or "translating" => UiText.Get("翻译中"),
+            "success" or "completed" => UiText.Get("成功"),
+            "failed" or "error" => UiText.Get("失败"),
+            "cancelled" or "canceled" => UiText.Get("已取消"),
+            _ => active ? UiText.Get("进行中") : UiText.Get("状态未知"),
         };
 
         var progress = state is "success" or "completed" ? 100 : ReadProgress(item);
@@ -57,7 +57,7 @@ internal static class TranslationMonitor
                 DateTimeStyles.None, out var timestamp))
             detail = timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
 
-        return new TranslationMonitorEntry(string.IsNullOrWhiteSpace(fileName) ? "未知文件" : fileName,
+        return new TranslationMonitorEntry(string.IsNullOrWhiteSpace(fileName) ? UiText.Get("未知文件") : fileName,
             status, detail ?? "", progress.GetValueOrDefault(),
             progress is { } percent ? $"{percent:0.#}%" : "—");
     }

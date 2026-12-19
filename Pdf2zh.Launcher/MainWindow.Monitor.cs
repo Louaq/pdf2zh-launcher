@@ -43,7 +43,7 @@ public partial class MainWindow
         {
             CloseMonitor();
             if (address is null)
-                MonitorStatusText.Text = "请先在主页启动或连接 Server。";
+                SetMessage(MonitorStatusText, "请先在主页启动或连接 Server。");
             return;
         }
 
@@ -84,7 +84,7 @@ public partial class MainWindow
         monitorRequest = request;
         RefreshMonitorButton.IsEnabled = false;
         if (entries.Count == 0 && empty.Visibility != Visibility.Visible)
-            MonitorStatusText.Text = $"正在读取{label}…";
+            SetMessage(MonitorStatusText, "正在读取{0}…", label);
         try
         {
             var snapshot = await TranslationMonitor.ReadAsync(address, history, request.Token);
@@ -102,7 +102,7 @@ public partial class MainWindow
                 entries.RemoveAt(entries.Count - 1);
 
             empty.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            MonitorStatusText.Text = history ? $"{entries.Count} 条历史记录" : $"{entries.Count} 项任务";
+            SetMessage(MonitorStatusText, history ? "{0} 条历史记录" : "{0} 项任务", entries.Count.ToString());
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
@@ -111,9 +111,9 @@ public partial class MainWindow
                                    InvalidDataException or JsonException)
         {
             if (ReferenceEquals(monitorRequest, request))
-                MonitorStatusText.Text = entries.Count == 0 && empty.Visibility != Visibility.Visible
-                    ? $"暂时无法读取{label}，可点击刷新重试。"
-                    : $"暂时无法刷新{label}，下方显示上次读取的内容。";
+                SetMessage(MonitorStatusText, entries.Count == 0 && empty.Visibility != Visibility.Visible
+                    ? "暂时无法读取{0}，可点击刷新重试。"
+                    : "暂时无法刷新{0}，下方显示上次读取的内容。", label);
         }
         finally
         {

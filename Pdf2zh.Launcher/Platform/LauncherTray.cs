@@ -166,11 +166,11 @@ internal sealed class LauncherTray : IDisposable
 
         try
         {
-            AddMenuItem(menu, Action.Show, "打开启动器");
-            AddMenuItem(menu, Action.Monitor, "打开翻译监控");
-            AddMenuItem(menu, Action.Stop, "停止 Server");
+            AddMenuItem(menu, Action.Show, UiText.Get("打开启动器"));
+            AddMenuItem(menu, Action.Monitor, UiText.Get("打开翻译监控"));
+            AddMenuItem(menu, Action.Stop, UiText.Get("停止 Server"));
             AppendMenuW(menu, MenuSeparator, 0, null);
-            AddMenuItem(menu, Action.Exit, "退出启动器");
+            AddMenuItem(menu, Action.Exit, UiText.Get("退出启动器"));
             SetForegroundWindow(window);
             var selected = TrackPopupMenuEx(menu, ReturnMenuCommand | RightMenuButton,
                 position.X, position.Y, window, IntPtr.Zero);
