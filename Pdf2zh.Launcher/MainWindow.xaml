@@ -239,6 +239,21 @@
                                 </Grid>
                             </Border>
                         </StackPanel>
+                        <TextBlock x:Name="NotificationsHeading" FontWeight="SemiBold" Margin="0,4,0,0" />
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock x:Name="TranslationNotificationsHeading" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="TranslationNotificationsDescription" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="TranslationNotificationsSwitch" Grid.Column="1" VerticalAlignment="Center" MinWidth="0" />
+                            </Grid>
+                        </Border>
                         <TextBlock x:Name="PortHeading" FontWeight="SemiBold" Margin="0,4,0,0" />
                         <StackPanel Spacing="4">
                             <Border Style="{StaticResource SettingsCardStyle}">
@@ -329,22 +344,6 @@
                                 </StackPanel>
                             </Border>
                         </StackPanel>
-                        <TextBlock x:Name="LogSettingsHeading" FontWeight="SemiBold" Margin="0,4,0,0" />
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <Grid ColumnSpacing="16">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="4" VerticalAlignment="Center">
-                                    <TextBlock x:Name="ScrollHeading" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="ScrollDescription"
-                                               TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                </StackPanel>
-                                <ToggleSwitch x:Name="AutoScrollLogSwitch" Grid.Column="1" VerticalAlignment="Center" MinWidth="0"
-                                              />
-                            </Grid>
-                        </Border>
                         <TextBlock x:Name="SettingsStatusText" FontSize="12" TextWrapping="Wrap"
                                    AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>

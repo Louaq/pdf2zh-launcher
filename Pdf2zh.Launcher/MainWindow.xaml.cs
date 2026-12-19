@@ -57,7 +57,8 @@ public partial class MainWindow : Window
         LauncherNavigation.SelectionChanged += OnNavigationSelectionChanged;
         LauncherNavigation.SelectedItem = HomeNavigationItem;
         tray = new LauncherTray(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath,
-            action => DispatcherQueue.TryEnqueue(() => HandleTrayCommand(action)), TrayActionEnabled, preferences.CloseToTray);
+            action => DispatcherQueue.TryEnqueue(() => HandleTrayCommand(action)), TrayActionEnabled,
+            preferences.CloseToTray || preferences.TranslationNotifications);
         InitializeSettings();
         StatusText.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => UpdateTrayTooltip());
         UpdateTrayTooltip();
@@ -70,6 +71,7 @@ public partial class MainWindow : Window
             logFlushTimer?.Stop();
             launcherLifetime.Cancel();
             CloseMonitor();
+            CloseTranslationNotifications();
             sessions.Dispose();
             FinishDownloadProgress();
             launcherLog.Dispose();
@@ -354,6 +356,7 @@ public partial class MainWindow : Window
         StopButton.IsEnabled = Session is not null && (state is UiState.Running or UiState.Starting);
         UpdateSidebar();
         UpdateMonitor();
+        UpdateTranslationNotifications();
         UpdateTrayTooltip();
     }
 
@@ -680,7 +683,7 @@ public partial class MainWindow : Window
 
     private void QueueLogScrollToBottom(bool contentChanged = false)
     {
-        if (closed || !preferences.AutoScrollLog || HomeView.Visibility != Visibility.Visible)
+        if (closed || HomeView.Visibility != Visibility.Visible)
         {
             logScrollAnimationDeadline = 0;
             return;
@@ -693,7 +696,7 @@ public partial class MainWindow : Window
         logScrollQueued = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             logScrollQueued = false;
-            if (closed || !preferences.AutoScrollLog || HomeView.Visibility != Visibility.Visible)
+            if (closed || HomeView.Visibility != Visibility.Visible)
                 return;
 
             var target = LogScrollViewer.ScrollableHeight;

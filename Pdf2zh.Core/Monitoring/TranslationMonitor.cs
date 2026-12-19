@@ -6,7 +6,11 @@ using System.Text.Json;
 namespace Pdf2zh.Core;
 
 public sealed record TranslationMonitorEntry(string FileName, string Status, string Detail, double Progress,
-    string ProgressLabel);
+    string ProgressLabel)
+{
+    internal string? TaskId { get; init; }
+    internal DateTimeOffset? CompletedAt { get; init; }
+}
 
 internal static class TranslationMonitor
 {
@@ -59,7 +63,13 @@ internal static class TranslationMonitor
 
         return new TranslationMonitorEntry(string.IsNullOrWhiteSpace(fileName) ? UiText.Get("未知文件") : fileName,
             status, detail ?? "", progress.GetValueOrDefault(),
-            progress is { } percent ? $"{percent:0.#}%" : "—");
+            progress is { } percent ? $"{percent:0.#}%" : "—")
+        {
+            TaskId = ReadString(item, "taskId"),
+            CompletedAt = history && state is ("success" or "completed") &&
+                DateTimeOffset.TryParse(ReadString(item, "endTime"), CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var completedAt) ? completedAt : null,
+        };
     }
 
     private static double? ReadProgress(JsonElement item)

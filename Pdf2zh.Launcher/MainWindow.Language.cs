@@ -56,6 +56,12 @@ public partial class MainWindow
         AutoStartServerSwitch.OnContent = UiText.Get("开启");
         AutoStartServerSwitch.OffContent = UiText.Get("关闭");
         AutomationProperties.SetName(AutoStartServerSwitch, UiText.Get("打开启动器时自动启动 Server"));
+        NotificationsHeading.Text = UiText.Get("通知");
+        TranslationNotificationsHeading.Text = UiText.Get("翻译完成通知");
+        TranslationNotificationsDescription.Text = UiText.Get("翻译成功后发送系统通知，开启时显示托盘图标。");
+        TranslationNotificationsSwitch.OnContent = UiText.Get("开启");
+        TranslationNotificationsSwitch.OffContent = UiText.Get("关闭");
+        AutomationProperties.SetName(TranslationNotificationsSwitch, UiText.Get("翻译完成通知"));
         PortHeading.Text = UiText.Get("端口与 Zotero");
         PortLabel.Text = UiText.Get("Server 端口");
         PortInput.PlaceholderText = UiText.Get("自动");
@@ -72,12 +78,6 @@ public partial class MainWindow
         UpdateButton.Content = UiText.Get("检查更新");
         AutomationProperties.SetName(UpdateButton, UiText.Get("检查上游 Server 更新"));
         AutomationProperties.SetName(ServerUpdateProgress, UiText.Get("Server 下载进度"));
-        LogSettingsHeading.Text = UiText.Get("运行日志");
-        ScrollHeading.Text = UiText.Get("自动滚动日志");
-        ScrollDescription.Text = UiText.Get("位于日志底部时，自动跟随新日志和下载进度。");
-        AutoScrollLogSwitch.OnContent = UiText.Get("开启");
-        AutoScrollLogSwitch.OffContent = UiText.Get("关闭");
-        AutomationProperties.SetName(AutoScrollLogSwitch, UiText.Get("自动滚动日志"));
         AutomationProperties.SetName(WindowBackButton, UiText.Get("返回"));
         ToolTipService.SetToolTip(WindowBackButton, UiText.Get("返回"));
 

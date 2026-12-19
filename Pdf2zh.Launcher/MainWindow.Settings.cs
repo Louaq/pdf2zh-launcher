@@ -31,7 +31,7 @@ public partial class MainWindow
         LanguageSelector.SelectionChanged += OnPreferenceChanged;
         CloseToTraySwitch.Toggled += OnPreferenceChanged;
         AutoStartServerSwitch.Toggled += OnPreferenceChanged;
-        AutoScrollLogSwitch.Toggled += OnPreferenceChanged;
+        TranslationNotificationsSwitch.Toggled += OnPreferenceChanged;
     }
 
     private void ApplyPreferenceControls()
@@ -42,7 +42,7 @@ public partial class MainWindow
             LanguageSelector.SelectedIndex = preferences.Language == "en-US" ? 1 : 0;
             CloseToTraySwitch.IsOn = preferences.CloseToTray;
             AutoStartServerSwitch.IsOn = preferences.AutoStartServer;
-            AutoScrollLogSwitch.IsOn = preferences.AutoScrollLog;
+            TranslationNotificationsSwitch.IsOn = preferences.TranslationNotifications;
         }
         finally
         {
@@ -60,7 +60,7 @@ public partial class MainWindow
             Language = LanguageSelector.SelectedIndex == 1 ? "en-US" : "zh-CN",
             CloseToTray = CloseToTraySwitch.IsOn,
             AutoStartServer = AutoStartServerSwitch.IsOn,
-            AutoScrollLog = AutoScrollLogSwitch.IsOn,
+            TranslationNotifications = TranslationNotificationsSwitch.IsOn,
         };
         if (next == preferences)
             return;
@@ -75,7 +75,10 @@ public partial class MainWindow
                 ApplyLanguage();
                 UpdateUi();
             }
-            tray?.SetEnabled(preferences.CloseToTray);
+            tray?.SetEnabled(preferences.CloseToTray || preferences.TranslationNotifications);
+            if (!preferences.TranslationNotifications)
+                tray?.ClearNotification();
+            UpdateTranslationNotifications();
             SetMessage(SettingsStatusText, "设置已保存。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

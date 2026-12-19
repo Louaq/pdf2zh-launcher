@@ -10,7 +10,7 @@ internal sealed record LauncherPreferences
     public string Language { get; init; } = "zh-CN";
     public bool CloseToTray { get; init; }
     public bool AutoStartServer { get; init; }
-    public bool AutoScrollLog { get; init; } = true;
+    public bool TranslationNotifications { get; init; }
 
     private static string PathName => Path.Combine(LauncherConfig.LauncherDirectory, "launcher-settings.json");
 
