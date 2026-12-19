@@ -21,7 +21,7 @@ public partial class MainWindow
     {
         if (!ConfigureAppNotifications())
         {
-            SetMessage(SettingsStatusText, "Windows 应用通知暂不可用。");
+            ReportSettingsWarning("Windows 应用通知暂不可用。");
             return;
         }
         if (appNotifications is null)

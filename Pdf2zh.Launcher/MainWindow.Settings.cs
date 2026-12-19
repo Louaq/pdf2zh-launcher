@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace Pdf2zh.Launcher;
 
@@ -9,6 +10,8 @@ public partial class MainWindow
 {
     private LauncherPreferences preferences = new();
     private bool applyingPreferences;
+    private readonly Queue<string> settingsWarnings = new();
+    private bool settingsDialogOpen;
 
     private void LoadLauncherPreferences()
     {
@@ -22,7 +25,7 @@ public partial class MainWindow
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
         {
-            SetMessage(SettingsStatusText, "无法读取已保存的设置，已使用默认设置。");
+            ReportSettingsWarning("无法读取已保存的设置，已使用默认设置。");
             LogError("读取启动器设置失败", ex);
         }
     }
@@ -122,17 +125,58 @@ public partial class MainWindow
             tray?.SetEnabled(preferences.CloseToTray);
             if (notificationsChanged && !ConfigureAppNotifications())
             {
-                SetMessage(SettingsStatusText, "设置已保存，但 Windows 应用通知暂不可用。");
+                ReportSettingsWarning("设置已保存，但 Windows 应用通知暂不可用。");
                 return;
             }
             UpdateTranslationNotifications();
-            SetMessage(SettingsStatusText, "设置已保存。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             ApplyPreferenceControls();
-            SetMessage(SettingsStatusText, "无法保存设置，请检查启动器目录的写入权限。");
+            ReportSettingsWarning("无法保存设置，请检查启动器目录的写入权限。");
             LogError("保存启动器设置失败", ex);
+        }
+    }
+
+    private void ReportSettingsWarning(string message)
+    {
+        settingsWarnings.Enqueue(message);
+        if (Root.IsLoaded)
+            _ = ShowSettingsWarningsAsync();
+    }
+
+    private async Task ShowSettingsWarningsAsync()
+    {
+        if (closed || settingsDialogOpen || settingsWarnings.Count == 0 || Root.XamlRoot is not { } xamlRoot)
+            return;
+
+        settingsDialogOpen = true;
+        try
+        {
+            while (!closed && settingsWarnings.TryDequeue(out var message))
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = xamlRoot,
+                    RequestedTheme = Root.ActualTheme,
+                    Title = UiText.Get("设置提示"),
+                    Content = UiText.Get(message),
+                    CloseButtonText = UiText.Get("确定"),
+                    DefaultButton = ContentDialogButton.Close,
+                };
+                await dialog.ShowAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!closed)
+                LogError("显示设置提示失败", ex);
+        }
+        finally
+        {
+            settingsDialogOpen = false;
+            if (!closed)
+                ResumeLauncherUpdate();
         }
     }
 }

@@ -358,8 +358,6 @@
                                 </StackPanel>
                             </Border>
                         </StackPanel>
-                        <TextBlock x:Name="SettingsStatusText" FontSize="12" TextWrapping="Wrap"
-                                   AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                 </ScrollViewer>
 

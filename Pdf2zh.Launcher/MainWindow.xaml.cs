@@ -127,6 +127,7 @@ public partial class MainWindow : Window
         logFlushTimer.Interval = TimeSpan.FromMilliseconds(LauncherConfig.LogFlushIntervalMilliseconds);
         logFlushTimer.Tick += (_, _) => FlushLogBuffer();
         logFlushTimer.Start();
+        _ = ShowSettingsWarningsAsync();
         await PrepareServerAsync();
         if (preferences.AutoStartServer)
             await StartServerAsync();
@@ -135,7 +136,7 @@ public partial class MainWindow : Window
     private async void OnCheckLauncherUpdate(object sender, RoutedEventArgs e) => await CheckLauncherUpdateAsync();
 
     private bool CanInstallLauncherUpdate() =>
-        !closed && !closeAfterStop && !closePromptOpen && !savingPort && state == UiState.Ready && Session is null;
+        !closed && !closeAfterStop && !closePromptOpen && !settingsDialogOpen && !savingPort && state == UiState.Ready && Session is null;
 
     private void ResumeLauncherUpdate()
     {
@@ -774,6 +775,11 @@ public partial class MainWindow : Window
     {
         if (closeAfterStop)
             return;
+        if (settingsDialogOpen)
+        {
+            e.Cancel = true;
+            return;
+        }
         var requestedExit = exitFromTray;
         exitFromTray = false;
         var busy = state is UiState.Preparing or UiState.Starting or UiState.Stopping or UiState.Updating;
