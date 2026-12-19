@@ -3,7 +3,7 @@ using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 
-namespace Pdf2zh.Launcher;
+namespace Pdf2zh.Core;
 
 public sealed record TranslationMonitorEntry(string FileName, string Status, string Detail, double Progress,
     string ProgressLabel);

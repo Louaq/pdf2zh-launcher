@@ -1,4 +1,4 @@
-namespace Pdf2zh.Launcher;
+namespace Pdf2zh.Core;
 
 internal sealed class ServerSessionController(Action<Action> post, Action<string> log) : IDisposable
 {

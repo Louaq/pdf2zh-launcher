@@ -1,6 +1,6 @@
 using System.IO;
 
-namespace Pdf2zh.Launcher;
+namespace Pdf2zh.Core;
 
 internal readonly record struct ServerEndpoint(Uri Address, string? Phase, string? OutputDirectory)
 {

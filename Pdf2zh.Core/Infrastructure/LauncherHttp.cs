@@ -1,6 +1,6 @@
 using System.Net.Http;
 
-namespace Pdf2zh.Launcher;
+namespace Pdf2zh.Core;
 
 internal static class LauncherHttp
 {

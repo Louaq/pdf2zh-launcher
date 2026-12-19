@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Pdf2zh.Launcher;
+namespace Pdf2zh.Core;
 
 internal enum StartupEventKind { None, Stage, Error, Log }
 

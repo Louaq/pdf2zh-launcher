@@ -2,7 +2,7 @@ using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 
-namespace Pdf2zh.Launcher;
+namespace Pdf2zh.Core;
 
 internal static class ServerDiscovery
 {

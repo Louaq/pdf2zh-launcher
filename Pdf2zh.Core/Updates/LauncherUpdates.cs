@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace Pdf2zh.Launcher;
+namespace Pdf2zh.Core;
 
 internal static class LauncherUpdates
 {

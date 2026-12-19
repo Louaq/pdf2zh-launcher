@@ -68,12 +68,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $runtime = Get-Content -LiteralPath runtime-assets.json -Raw | ConvertFrom-Json
+          $runtime = Get-Content -LiteralPath assets/runtime-assets.json -Raw | ConvertFrom-Json
           foreach ($asset in $runtime.files) {
-            gh release download $runtime.tag --repo $env:GITHUB_REPOSITORY --pattern $asset.name --dir .
+            gh release download $runtime.tag --repo $env:GITHUB_REPOSITORY --pattern $asset.name --dir assets
             if ($LASTEXITCODE -ne 0) { throw "Could not download $($asset.name)." }
 
-            $actual = (Get-FileHash -LiteralPath $asset.name -Algorithm SHA256).Hash
+            $actual = (Get-FileHash -LiteralPath (Join-Path assets $asset.name) -Algorithm SHA256).Hash
             if ($actual -ine $asset.sha256) { throw "SHA-256 mismatch for $($asset.name)." }
           }
 
@@ -82,15 +82,15 @@ jobs:
         run: |
           $tag = $env:RELEASE_TAG
           $portable = Join-Path $env:RUNNER_TEMP 'pdf2zh-portable'
-          dotnet publish .\Pdf2zh.Launcher.csproj -c Release -r win-x64 --self-contained true -o $portable
+          dotnet publish .\Pdf2zh.Launcher\Pdf2zh.Launcher.csproj -c Release -r win-x64 --self-contained true -o $portable
           if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed.' }
 
           $required = @(
             'Pdf2zh.Launcher.exe', 'Pdf2zh.Launcher.pri', 'App.xbf', 'MainWindow.xbf',
-            'coreclr.dll', 'Microsoft.UI.Xaml.dll', 'server/server.py', 'Start-Pdf2zhServer.ps1',
-            'Install-LauncherUpdate.ps1', 'Prepare-BundledAssets.py', 'runtime-assets.json', 'Assets/Launcher.ico', 'Assets/Launcher.png'
+            'coreclr.dll', 'Pdf2zh.Core.dll', 'Microsoft.UI.Xaml.dll', 'server/server.py', 'Start-Pdf2zhServer.ps1',
+            'Install-LauncherUpdate.ps1', 'Prepare-BundledAssets.py', 'CheckRequirements.py', 'runtime-assets.json', 'Assets/Launcher.ico', 'Assets/Launcher.png'
           )
-          $required += (Get-Content -LiteralPath runtime-assets.json -Raw | ConvertFrom-Json).files.name
+          $required += (Get-Content -LiteralPath assets/runtime-assets.json -Raw | ConvertFrom-Json).files.name
           foreach ($path in $required) {
             if (-not (Test-Path -LiteralPath (Join-Path $portable $path) -PathType Leaf)) {
               throw "Portable package is missing $path."

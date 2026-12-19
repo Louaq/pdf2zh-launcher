@@ -8,28 +8,29 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/Launcher.ico</ApplicationIcon>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Pdf2zh.Launcher</AssemblyName>
-    <PublishDir Condition="'$(PublishDir)' == ''">$(MSBuildProjectDirectory)\publish\</PublishDir>
+    <PublishDir Condition="'$(PublishDir)' == ''">$(MSBuildProjectDirectory)\..\publish\</PublishDir>
     <DefaultItemExcludes>$(DefaultItemExcludes);publish/**;artifacts/**;bin/**;obj/**;.dotnet8/**;.tmp/**;.nuget-packages/**;.dotnet-home/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <None Remove="Assets\Launcher.ico;Assets\Launcher.png" />
     <Content Include="Assets\Launcher.ico;Assets\Launcher.png"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
-    <None Update="Start-Pdf2zhServer.ps1;Prepare-BundledAssets.py;CheckRequirements.py;Install-LauncherUpdate.ps1;runtime-assets.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" />
+    <ProjectReference Include="..\Pdf2zh.Core\Pdf2zh.Core.csproj" />
+    <None Include="..\scripts\Start-Pdf2zhServer.ps1;..\scripts\Prepare-BundledAssets.py;..\scripts\CheckRequirements.py;..\scripts\Install-LauncherUpdate.ps1;..\assets\runtime-assets.json"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="IncludeBundledRuntimeAssets" BeforeTargets="AssignTargetPaths" Condition="'$(DesignTimeBuild)' != 'true'">
     <Exec Command="powershell.exe -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; (Get-Content -LiteralPath 'runtime-assets.json' -Raw | ConvertFrom-Json).files.name&quot;"
-          WorkingDirectory="$(MSBuildProjectDirectory)" ConsoleToMSBuild="true" EchoOff="true" StandardOutputImportance="Low">
+          WorkingDirectory="$(MSBuildProjectDirectory)\..\assets" ConsoleToMSBuild="true" EchoOff="true" StandardOutputImportance="Low">
       <Output TaskParameter="ConsoleOutput" ItemName="BundledRuntimeAsset" />
     </Exec>
     <ItemGroup>
-      <None Remove="@(BundledRuntimeAsset)" />
-      <None Include="@(BundledRuntimeAsset)" Condition="Exists('%(BundledRuntimeAsset.FullPath)')"
+      <BundledRuntimeAssetFile Include="@(BundledRuntimeAsset->'..\assets\%(Identity)')" />
+      <None Include="@(BundledRuntimeAssetFile)" Condition="Exists('%(BundledRuntimeAssetFile.FullPath)')"
+            Link="%(Filename)%(Extension)"
             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
@@ -42,10 +43,10 @@
   </Target>
   <Target Name="StageServerInBuild" AfterTargets="Build"
           Condition="!Exists('$(TargetDir)server/server.py')">
-    <Unzip SourceFiles="$(MSBuildProjectDirectory)/ServerBundle.zip" DestinationFolder="$(TargetDir)server" />
+    <Unzip SourceFiles="$(MSBuildProjectDirectory)/../assets/ServerBundle.zip" DestinationFolder="$(TargetDir)server" />
   </Target>
   <Target Name="StageServerInPublish" AfterTargets="Publish"
           Condition="!Exists('$(PublishDir)server/server.py')">
-    <Unzip SourceFiles="$(MSBuildProjectDirectory)/ServerBundle.zip" DestinationFolder="$(PublishDir)server" />
+    <Unzip SourceFiles="$(MSBuildProjectDirectory)/../assets/ServerBundle.zip" DestinationFolder="$(PublishDir)server" />
   </Target>
 </Project>

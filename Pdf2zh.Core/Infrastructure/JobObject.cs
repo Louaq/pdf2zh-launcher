@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace Pdf2zh.Launcher;
+namespace Pdf2zh.Core;
 
 internal sealed class JobObject : IDisposable
 {

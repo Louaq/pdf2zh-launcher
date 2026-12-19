@@ -1,9 +1,9 @@
-/bin/
-/obj/
+**/bin/
+**/obj/
 /publish/
 /artifacts/
-/RuntimeBundle.tar.gz
-/pypdf-7.4.0-py3-none-any.whl
+/assets/RuntimeBundle.tar.gz
+/assets/pypdf-7.4.0-py3-none-any.whl
 /Pdf2zh-Launcher-*-win-x64-portable.zip
 /Pdf2zh-Launcher-*-win-x64-portable.zip.sha256
 /server/

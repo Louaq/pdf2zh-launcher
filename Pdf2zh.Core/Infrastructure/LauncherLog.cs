@@ -1,7 +1,7 @@
 using System.IO;
 using System.Text;
 
-namespace Pdf2zh.Launcher;
+namespace Pdf2zh.Core;
 
 internal sealed class LauncherLog : IDisposable
 {

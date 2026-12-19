@@ -3,7 +3,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 
-namespace Pdf2zh.Launcher;
+namespace Pdf2zh.Core;
 
 internal sealed class ServerSession : IDisposable
 {
