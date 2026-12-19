@@ -206,6 +206,20 @@
                                 </ComboBox>
                             </Grid>
                         </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="ThemeHeading" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <ComboBox x:Name="ThemeSelector" Grid.Column="1" Width="156">
+                                    <ComboBoxItem x:Name="SystemThemeOption" />
+                                    <ComboBoxItem x:Name="LightThemeOption" />
+                                    <ComboBoxItem x:Name="DarkThemeOption" />
+                                </ComboBox>
+                            </Grid>
+                        </Border>
                         <TextBlock x:Name="StartupHeading" FontWeight="SemiBold" Margin="0,4,0,0" />
                         <StackPanel Spacing="4">
                             <Border Style="{StaticResource SettingsCardStyle}">

@@ -8,6 +8,7 @@ internal sealed record LauncherPreferences
     public LauncherPreferences() { }
 
     public string Language { get; init; } = "zh-CN";
+    public string Theme { get; init; } = "system";
     public bool CloseToTray { get; init; }
     public bool AutoStartServer { get; init; }
     public bool TranslationNotifications { get; init; }

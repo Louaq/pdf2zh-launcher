@@ -43,11 +43,6 @@ public partial class MainWindow : Window
         LauncherNavigation.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) => UpdateTitleBarPosition());
         LauncherNavigation.DisplayModeChanged += (_, _) => UpdateTitleBarPosition();
         UpdateTitleBarPosition();
-        if (AppWindowTitleBar.IsCustomizationSupported())
-        {
-            AppWindow.TitleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
-            AppWindow.TitleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-        }
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Launcher.ico");
         if (File.Exists(iconPath))
             AppWindow.SetIcon(iconPath);
@@ -58,8 +53,9 @@ public partial class MainWindow : Window
         LauncherNavigation.SelectedItem = HomeNavigationItem;
         tray = new LauncherTray(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath,
             action => DispatcherQueue.TryEnqueue(() => HandleTrayCommand(action)), TrayActionEnabled,
-            preferences.CloseToTray || preferences.TranslationNotifications);
+            preferences.CloseToTray);
         InitializeSettings();
+        InitializeAppNotifications();
         StatusText.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => UpdateTrayTooltip());
         UpdateTrayTooltip();
         CenterOnPrimaryDisplay();
@@ -72,6 +68,7 @@ public partial class MainWindow : Window
             launcherLifetime.Cancel();
             CloseMonitor();
             CloseTranslationNotifications();
+            UnregisterAppNotifications();
             sessions.Dispose();
             FinishDownloadProgress();
             launcherLog.Dispose();

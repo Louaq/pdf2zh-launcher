@@ -45,6 +45,11 @@ public partial class MainWindow
         SettingsHeading.Text = UiText.Get("设置");
         LanguageHeading.Text = UiText.Get("界面语言");
         AutomationProperties.SetName(LanguageSelector, UiText.Get("界面语言"));
+        ThemeHeading.Text = UiText.Get("主题");
+        AutomationProperties.SetName(ThemeSelector, UiText.Get("主题"));
+        SystemThemeOption.Content = UiText.Get("跟随系统");
+        LightThemeOption.Content = UiText.Get("浅色");
+        DarkThemeOption.Content = UiText.Get("深色");
         StartupHeading.Text = UiText.Get("启动与窗口");
         TrayHeading.Text = UiText.Get("关闭窗口时隐藏到系统托盘");
         TrayDescription.Text = UiText.Get("开启后保留托盘图标并继续运行 Server。关闭此选项后，关闭窗口会退出启动器，运行中的 Server 将先提示确认停止。");
@@ -58,7 +63,7 @@ public partial class MainWindow
         AutomationProperties.SetName(AutoStartServerSwitch, UiText.Get("打开启动器时自动启动 Server"));
         NotificationsHeading.Text = UiText.Get("通知");
         TranslationNotificationsHeading.Text = UiText.Get("翻译完成通知");
-        TranslationNotificationsDescription.Text = UiText.Get("翻译成功后发送系统通知，开启时显示托盘图标。");
+        TranslationNotificationsDescription.Text = UiText.Get("翻译成功后发送 Windows 通知，可在系统通知中心查看。");
         TranslationNotificationsSwitch.OnContent = UiText.Get("开启");
         TranslationNotificationsSwitch.OffContent = UiText.Get("关闭");
         AutomationProperties.SetName(TranslationNotificationsSwitch, UiText.Get("翻译完成通知"));

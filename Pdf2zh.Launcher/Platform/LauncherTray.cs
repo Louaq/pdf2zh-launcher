@@ -27,9 +27,6 @@ internal sealed class LauncherTray : IDisposable
     private const uint NotifySetVersion = 4;
     private const uint NotifyMessageIconTip = 0x07;
     private const uint NotifyShowTip = 0x80;
-    private const uint NotifyInfo = 0x10;
-    private const uint NotifyInfoIcon = 0x01;
-    private const uint NotifyBalloonUserClick = 0x0405;
     private const uint NotifyVersion = 4;
     private const uint MenuDisabled = 0x03;
     private const uint MenuSeparator = 0x0800;
@@ -137,29 +134,6 @@ internal sealed class LauncherTray : IDisposable
         Shell_NotifyIconW(NotifyModify, ref data);
     }
 
-    internal bool ShowNotification(string title, string message)
-    {
-        if (!Available)
-            AddIcon();
-        if (!Available)
-            return false;
-        var data = IconData();
-        data.Flags = NotifyInfo;
-        data.InfoTitle = title.Length > 63 ? title[..63] : title;
-        data.Info = message.Length > 255 ? message[..254] + "…" : message;
-        data.InfoFlags = NotifyInfoIcon;
-        return Shell_NotifyIconW(NotifyModify, ref data);
-    }
-
-    internal void ClearNotification()
-    {
-        if (!Available)
-            return;
-        var data = IconData();
-        data.Flags = NotifyInfo;
-        Shell_NotifyIconW(NotifyModify, ref data);
-    }
-
     private IntPtr HandleMessage(IntPtr hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint reference)
     {
         if (message == CallbackMessage)
@@ -171,8 +145,6 @@ internal sealed class LauncherTray : IDisposable
                 ShowMenu();
             else if (action is NotifySelect or NotifyKeySelect or LeftButtonUp)
                 onCommand(Action.Show);
-            else if (action == NotifyBalloonUserClick)
-                onCommand(Action.Monitor);
             return IntPtr.Zero;
         }
 
