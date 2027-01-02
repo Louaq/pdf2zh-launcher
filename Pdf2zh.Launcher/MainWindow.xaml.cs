@@ -119,10 +119,11 @@ public partial class MainWindow : Window
         try
         {
             launcherUpdates.ReadCurrentVersion();
-            SetMessage(LauncherUpdateVersionText, "当前版本：{0}", launcherUpdates.CurrentVersion?.ToString() ?? "未知版本");
+            LauncherUpdateVersionText.Text = launcherUpdates.CurrentVersion is { } version ? $"版本 {version}" : "本地构建";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            LauncherUpdateVersionText.Text = "版本不可用";
             ReportUpdateError(LauncherUpdateStatusText, "读取启动器版本失败", ex);
         }
         logFlushTimer = DispatcherQueue.CreateTimer();
@@ -253,7 +254,7 @@ public partial class MainWindow : Window
                     return;
                 progress.IsIndeterminate = percent is null;
                 progress.Value = percent ?? 0;
-                detailText.Text = percent is { } amount ? $"{amount:0}%  {detail}" : $"{UiText.Get("下载中")}  {detail}";
+                detailText.Text = percent is { } amount ? $"{amount:0}%  {detail}" : $"下载中  {detail}";
                 container.Visibility = Visibility.Visible;
             });
         };
@@ -271,11 +272,14 @@ public partial class MainWindow : Window
         return $"{bytes / (Kilobyte * Kilobyte * Kilobyte):0.00} GB";
     }
 
-    private void ReportUpdateStatus(TextBlock status, string context, UiMessage message)
+    private static void SetMessage(TextBlock target, string message, params string[] args) =>
+        target.Text = args.Length == 0 ? message : string.Format(message, args);
+
+    private void ReportUpdateStatus(TextBlock status, string context, string message)
     {
         if (!closed)
         {
-            SetMessage(status, message.Format, message.Args);
+            status.Text = message;
             status.Visibility = Visibility.Visible;
         }
         launcherLog.Write($"{context}：{message}");
@@ -300,7 +304,7 @@ public partial class MainWindow : Window
         ReportUpdateStatus(ServerUpdateStatusText, context, "正在检查本机 Server…");
 
         var reporting = true;
-        void Report(UiMessage message) => DispatcherQueue.TryEnqueue(() =>
+        void Report(string message) => DispatcherQueue.TryEnqueue(() =>
         {
             if (!closed && reporting)
                 ReportUpdateStatus(ServerUpdateStatusText, context, message);
@@ -352,7 +356,7 @@ public partial class MainWindow : Window
         RetryPrepareButton.Visibility = state == UiState.Ready && !serverInstalled
             ? Visibility.Visible : Visibility.Collapsed;
         StartButton.IsEnabled = state == UiState.Ready && serverInstalled && !savingPort;
-        StartButton.Content = UiText.Get(preparation.Failed ? "重试启动" : "启动 Server");
+        StartButton.Content = preparation.Failed ? "重试启动" : "启动 Server";
         StopButton.IsEnabled = Session is not null && (state is UiState.Running or UiState.Starting);
         UpdateSidebar();
         UpdateMonitor();
@@ -753,12 +757,13 @@ public partial class MainWindow : Window
             _ => status,
         };
         AppendLog($"启动准备 · {label}：{stateText}");
+        const string preparingPrefix = "正在准备：";
         if (status == "running")
         {
-            SetMessage(StatusText, "正在准备：{0}…", label);
+            StatusText.Text = $"{preparingPrefix}{label}…";
         }
         else if (status == "done" && preparation.CurrentStage is null &&
-                 messages[StatusText].Format == "正在准备：{0}…")
+                 StatusText.Text.StartsWith(preparingPrefix, StringComparison.Ordinal))
         {
             SetMessage(StatusText, "正在启动 Server…");
         }
@@ -804,10 +809,10 @@ public partial class MainWindow : Window
                 var dialog = new ContentDialog
                 {
                     XamlRoot = Root.XamlRoot,
-                    Title = UiText.Get("关闭 PDF2zh Server"),
-                    Content = UiText.Get("关闭窗口会停止本次启动的 Server，并中断正在运行的翻译。"),
-                    PrimaryButtonText = UiText.Get("停止并关闭"),
-                    CloseButtonText = UiText.Get("取消"),
+                    Title = "关闭 PDF2zh Server",
+                    Content = "关闭窗口会停止本次启动的 Server，并中断正在运行的翻译。",
+                    PrimaryButtonText = "停止并关闭",
+                    CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Close,
                 };
                 if (await dialog.ShowAsync() == ContentDialogResult.Primary && await StopServerAsync())

@@ -56,7 +56,7 @@ internal static class ManagedServer
         using var imported = File.Create(marker);
     }
 
-    internal static async Task<UiMessage> UpdateAsync(Action<UiMessage> progress, Action<long, long>? downloadProgress = null)
+    internal static async Task<string> UpdateAsync(Action<string> progress, Action<long, long>? downloadProgress = null)
     {
         using (AcquireLock())
             RecoverPendingUpdate();
@@ -77,7 +77,7 @@ internal static class ManagedServer
         if (!SemanticVersion.TryParse(tag, out var latest) || latest.Prerelease is not null)
             throw new InvalidDataException("无法识别上游正式版本号。");
         if (latest.CompareTo(installed) <= 0)
-            return new UiMessage("内置 Server {0} 已是最新版本，无需更新。", installed.ToString());
+            return $"内置 Server {installed} 已是最新版本，无需更新。";
 
         JsonElement asset = default;
         var found = false;
@@ -100,25 +100,25 @@ internal static class ManagedServer
         if (digest is null || !Regex.IsMatch(digest, "^sha256:[0-9a-fA-F]{64}$", RegexOptions.CultureInvariant))
             throw new InvalidDataException($"上游版本 {latest} 的 server.zip 缺少有效的 SHA-256 摘要，已拒绝未经校验的更新。");
 
-        progress(new UiMessage("正在下载 Server {0}…", latest.ToString()));
+        progress($"正在下载 Server {latest}…");
         var bytes = await DownloadBytesAsync(
             $"https://github.com/{Repository}/releases/download/{tag}/server.zip", downloadProgress).ConfigureAwait(false);
         if (!string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), digest[7..], StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("下载的 Server 压缩包校验失败。");
 
-        progress(new UiMessage("正在同步 Server {0} 的程序文件…", latest.ToString()));
+        progress($"正在同步 Server {latest} 的程序文件…");
         using (var lease = AcquireLock())
         {
             RecoverPendingUpdate();
             var current = InstalledVersion ?? throw new InvalidOperationException("内置 Server 尚未安装。");
             if (current.CompareTo(latest) >= 0)
-                return new UiMessage("内置 Server {0} 已是最新版本，无需更新。", current.ToString());
+                return $"内置 Server {current} 已是最新版本，无需更新。";
             if (await ServerDiscovery.DiscoverAsync(DirectoryPath, CancellationToken.None).ConfigureAwait(false) is not null)
                 throw new InvalidOperationException("更新期间检测到 Server 已启动，已取消文件替换。请停止 Server 后重试。");
             using var archive = new MemoryStream(bytes, writable: false);
             ApplyArchive(archive, latest);
         }
-        return new UiMessage("内置 Server 已从 {0} 更新到 {1}。", installed.ToString(), latest.ToString());
+        return $"内置 Server 已从 {installed} 更新到 {latest}。";
     }
 
     private static async Task<byte[]> DownloadBytesAsync(string url, Action<long, long>? downloadProgress)

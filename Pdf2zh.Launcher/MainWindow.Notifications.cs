@@ -162,14 +162,14 @@ public partial class MainWindow
                 return;
 
             var message = completed.Count == 1 ? completed[0].FileName :
-                UiText.Format("{0} 项翻译已完成。", completed.Count.ToString());
+                $"{completed.Count} 项翻译已完成。";
             try
             {
                 if (appNotifications is { Setting: AppNotificationSetting.Enabled } manager)
                 {
                     var notification = new AppNotificationBuilder()
                         .AddArgument("action", "monitor")
-                        .AddText(UiText.Get("翻译完成"))
+                        .AddText("翻译完成")
                         .AddText(message)
                         .BuildNotification();
                     manager.Show(notification);

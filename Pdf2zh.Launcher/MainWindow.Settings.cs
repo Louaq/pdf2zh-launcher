@@ -18,10 +18,6 @@ public partial class MainWindow
         try
         {
             preferences = LauncherPreferences.Read();
-            if (preferences.Language != "en-US")
-                preferences = preferences with { Language = "zh-CN" };
-            if (preferences.Theme is not ("light" or "dark"))
-                preferences = preferences with { Theme = "system" };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
         {
@@ -33,11 +29,8 @@ public partial class MainWindow
     private void InitializeSettings()
     {
         ApplyPreferenceControls();
-        ApplyLanguage();
         Root.ActualThemeChanged += (_, _) => UpdateTitleBarTheme();
-        ApplyTheme();
-        LanguageSelector.SelectionChanged += OnPreferenceChanged;
-        ThemeSelector.SelectionChanged += OnPreferenceChanged;
+        UpdateTitleBarTheme();
         CloseToTraySwitch.Toggled += OnPreferenceChanged;
         AutoStartServerSwitch.Toggled += OnPreferenceChanged;
         TranslationNotificationsSwitch.Toggled += OnPreferenceChanged;
@@ -48,13 +41,6 @@ public partial class MainWindow
         applyingPreferences = true;
         try
         {
-            LanguageSelector.SelectedIndex = preferences.Language == "en-US" ? 1 : 0;
-            ThemeSelector.SelectedIndex = preferences.Theme switch
-            {
-                "light" => 1,
-                "dark" => 2,
-                _ => 0,
-            };
             CloseToTraySwitch.IsOn = preferences.CloseToTray;
             AutoStartServerSwitch.IsOn = preferences.AutoStartServer;
             TranslationNotificationsSwitch.IsOn = preferences.TranslationNotifications;
@@ -63,17 +49,6 @@ public partial class MainWindow
         {
             applyingPreferences = false;
         }
-    }
-
-    private void ApplyTheme()
-    {
-        Root.RequestedTheme = preferences.Theme switch
-        {
-            "light" => ElementTheme.Light,
-            "dark" => ElementTheme.Dark,
-            _ => ElementTheme.Default,
-        };
-        UpdateTitleBarTheme();
     }
 
     private void UpdateTitleBarTheme()
@@ -94,13 +69,6 @@ public partial class MainWindow
 
         var next = new LauncherPreferences
         {
-            Language = LanguageSelector.SelectedIndex == 1 ? "en-US" : "zh-CN",
-            Theme = ThemeSelector.SelectedIndex switch
-            {
-                1 => "light",
-                2 => "dark",
-                _ => "system",
-            },
             CloseToTray = CloseToTraySwitch.IsOn,
             AutoStartServer = AutoStartServerSwitch.IsOn,
             TranslationNotifications = TranslationNotificationsSwitch.IsOn,
@@ -111,17 +79,8 @@ public partial class MainWindow
         try
         {
             next.Save();
-            var languageChanged = preferences.Language != next.Language;
-            var themeChanged = preferences.Theme != next.Theme;
             var notificationsChanged = preferences.TranslationNotifications != next.TranslationNotifications;
             preferences = next;
-            if (themeChanged)
-                ApplyTheme();
-            if (languageChanged)
-            {
-                ApplyLanguage();
-                UpdateUi();
-            }
             tray?.SetEnabled(preferences.CloseToTray);
             if (notificationsChanged && !ConfigureAppNotifications())
             {
@@ -159,9 +118,9 @@ public partial class MainWindow
                 {
                     XamlRoot = xamlRoot,
                     RequestedTheme = Root.ActualTheme,
-                    Title = UiText.Get("设置提示"),
-                    Content = UiText.Get(message),
-                    CloseButtonText = UiText.Get("确定"),
+                    Title = "设置提示",
+                    Content = message,
+                    CloseButtonText = "确定",
                     DefaultButton = ContentDialogButton.Close,
                 };
                 await dialog.ShowAsync();
