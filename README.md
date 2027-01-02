@@ -12,7 +12,6 @@ PDF2zh Launcher 是面向 Windows 的 Zotero PDF2zh Server 桌面启动器，基
 - **翻译完成通知**：可在设置中开启，翻译成功后发送 Windows 系统通知，支持后台运行时提醒。
 - **本地配置**：设置 Server 端口、复制 Zotero 服务地址和自动启动服务。
 - **系统托盘**：支持关闭窗口后继续在后台运行，可通过托盘恢复窗口或管理服务。
-- **双语界面**：支持简体中文与 English，切换即时生效并自动保存。
 - **在线更新**：支持检查启动器版本以及同步上游 Server，显示下载和安装进度。
 
 ## 下载与安装
@@ -41,14 +40,12 @@ PDF2zh Launcher 是面向 Windows 的 Zotero PDF2zh Server 桌面启动器，基
 
 | 选项 | 说明 |
 | --- | --- |
-| 界面语言 | 简体中文（默认）和 English |
-| 主题 | 跟随系统（默认）、浅色和深色，即时生效 |
 | 关闭窗口时隐藏到系统托盘 | 启用后关闭窗口继续运行服务 |
 | 打开启动器时自动启动 Server | 启动器打开后自动准备并启动服务 |
 | 翻译完成通知 | 默认关闭，开启后通过 Windows 通知中心提醒新完成的翻译任务 |
 | Server 端口 | 支持固定端口，留空并保存可恢复自动选取端口 |
 | Zotero 服务地址 | 显示并复制当前服务地址或已配置的地址 |
-| 更新 | 检查启动器与内置 Server 的版本 |
+| 关于 | 查看启动器版本，检查启动器与内置 Server 的更新 |
 
 端口设置需手动保存，其余偏好自动写入启动器目录中的 `launcher-settings.json`。同一 Windows 会话中只运行一个启动器实例，再次打开会恢复已有窗口。
 
@@ -56,14 +53,14 @@ PDF2zh Launcher 是面向 Windows 的 Zotero PDF2zh Server 桌面启动器，基
 
 ### 启动器
 
-在「设置 → 启动器更新」中点击「检查更新」。
+在设置页展开「关于」，然后在「启动器更新」一栏点击「检查更新」。
 
 - 安装版支持下载并校验新版安装程序，等待内置 Server 停止后静默安装并重新打开启动器。
 - 便携版可查看最新版本，并从 GitHub Releases 手动下载完整新版发布包。
 
 ### 内置 Server
 
-停止 Server 后，进入「设置 → 内置 Server 更新」，点击「检查更新」。启动器从上游正式 Release 获取程序包并校验 SHA-256，再同步程序文件。更新过程保留用户配置和翻译结果，发生失败或中断时通过备份尝试恢复。
+停止 Server 后，在设置页展开「关于」，然后在「内置 Server 更新」一栏点击「检查更新」。启动器从上游正式 Release 获取程序包并校验 SHA-256，再同步程序文件。更新过程保留用户配置和翻译结果，发生失败或中断时通过备份尝试恢复。
 
 启动器、内置 Server 和 Python 运行环境分别维护版本。
 
@@ -74,7 +71,6 @@ pdf2zh-launcher/
 ├── Pdf2zh.Core/               # 核心业务逻辑
 │   ├── Configuration/         # 设置及路径配置
 │   ├── Infrastructure/        # 日志、网络及进程基础设施
-│   ├── Localization/          # 中英文界面文本
 │   ├── Monitoring/            # 翻译任务与历史数据
 │   ├── Server/                # 服务发现、进程与会话管理
 │   ├── Startup/               # 启动准备流程及通信协议
@@ -129,10 +125,13 @@ foreach ($asset in $runtime.files) {
 
 ### 本地发布
 
-在仓库根目录执行以下命令，生成 Windows x64 自包含发布包。
+准备好运行环境资源后，在仓库根目录执行以下命令。Windows x64 自包含版本默认发布到根目录下的 `publish/`。精简发布用的运行环境需要 Python 3.11 或更新版本。
 
 ```powershell
 dotnet publish .\Pdf2zh.Launcher\Pdf2zh.Launcher.csproj -c Release -r win-x64 --self-contained true -o publish
+if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed.' }
+python .\scripts\Prepare-PublishRuntime.py publish
+if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the bundled Python runtime.' }
 ```
 
 编译完成后，运行 `publish\Pdf2zh.Launcher.exe`。分发便携版时应打包完整的 `publish/` 目录，包括内置 Server、运行环境、脚本、可执行文件和依赖。
@@ -143,7 +142,7 @@ dotnet publish .\Pdf2zh.Launcher\Pdf2zh.Launcher.csproj -c Release -r win-x64 --
 
 1. 确定启动器发布版本。
 2. 下载并校验运行环境资源。
-3. 编译 Windows x64 自包含程序并生成便携 ZIP。
+3. 编译 Windows x64 自包含程序，精简随包分发的 Python 运行环境，再生成便携 ZIP。
 4. 使用 Inno Setup 生成安装程序。
 5. 生成 SHA-256 校验文件并发布至 GitHub Releases。
 
