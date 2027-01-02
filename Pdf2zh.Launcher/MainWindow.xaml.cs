@@ -30,8 +30,10 @@ public partial class MainWindow : Window
     private bool exitFromTray;
     private bool closeAfterStop;
     private bool closePromptOpen;
+    private const double LogBottomTolerance = 0.5;
+    private bool followLogTail = true;
     private bool logScrollQueued;
-    private long logScrollAnimationDeadline;
+    private double lastLogVerticalOffset;
     private bool closed;
 
     public MainWindow()
@@ -659,10 +661,7 @@ public partial class MainWindow : Window
     private void FlushLogBuffer()
     {
         if (pendingLogLines.Count == 0 && !downloadLogChanged)
-        {
-            QueueLogScrollToBottom();
             return;
-        }
         if (pendingLogLines.Count > 0)
             logHistory += string.Join(Environment.NewLine, pendingLogLines) + Environment.NewLine;
         pendingLogLines.Clear();
@@ -676,43 +675,44 @@ public partial class MainWindow : Window
         if (combined.Length > LauncherConfig.MaxLogCharacters)
             combined = combined[^LauncherConfig.MaxLogCharacters..];
         LogText.Text = combined;
-        QueueLogScrollToBottom(contentChanged: true);
+        QueueLogScrollToBottom();
     }
 
-    private void QueueLogScrollToBottom(bool contentChanged = false)
+    private void OnLogSizeChanged(object sender, SizeChangedEventArgs e) => QueueLogScrollToBottom();
+
+    private void QueueLogScrollToBottom()
     {
-        if (closed || HomeView.Visibility != Visibility.Visible)
-        {
-            logScrollAnimationDeadline = 0;
-            return;
-        }
-        if (logScrollQueued)
-            return;
-        if (!contentChanged && LogScrollViewer.ScrollableHeight - LogScrollViewer.VerticalOffset < 0.5)
+        if (!followLogTail || logScrollQueued || closed || HomeView.Visibility != Visibility.Visible)
             return;
 
+        var queuedOffset = LogScrollViewer.VerticalOffset;
         logScrollQueued = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             logScrollQueued = false;
-            if (closed || HomeView.Visibility != Visibility.Visible)
+            if (!followLogTail || closed || HomeView.Visibility != Visibility.Visible)
                 return;
 
+            var offset = LogScrollViewer.VerticalOffset;
+            if (offset < queuedOffset)
+                return;
             var target = LogScrollViewer.ScrollableHeight;
-            if (target - LogScrollViewer.VerticalOffset < 0.5 ||
-                Environment.TickCount64 < logScrollAnimationDeadline)
-                return;
-
-            // Finish the current animation before scrolling to a newer target.
-            logScrollAnimationDeadline = Environment.TickCount64 + 750;
-            if (!LogScrollViewer.ChangeView(null, target, null, disableAnimation: false))
-                logScrollAnimationDeadline = 0;
+            if (target - offset > LogBottomTolerance)
+                LogScrollViewer.ChangeView(null, target, null, disableAnimation: true);
         });
     }
 
     private void OnLogScrollViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
     {
-        if (!e.IsIntermediate)
-            logScrollAnimationDeadline = 0;
+        var offset = LogScrollViewer.VerticalOffset;
+        if (HomeView.Visibility == Visibility.Visible)
+        {
+            var atBottom = LogScrollViewer.ScrollableHeight - offset <= LogBottomTolerance;
+            if (offset < lastLogVerticalOffset && !atBottom)
+                followLogTail = false;
+            else if (!e.IsIntermediate && atBottom)
+                followLogTail = true;
+        }
+        lastLogVerticalOffset = offset;
     }
 
     private void HandleServerOutput(string? line)

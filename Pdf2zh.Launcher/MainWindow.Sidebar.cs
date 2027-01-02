@@ -31,6 +31,7 @@ public partial class MainWindow
         HomeView.Visibility = showMonitor || showSettings ? Visibility.Collapsed : Visibility.Visible;
         MonitorView.Visibility = showMonitor ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = showSettings ? Visibility.Visible : Visibility.Collapsed;
+        QueueLogScrollToBottom();
         UpdateBackButton();
         UpdateMonitor();
     }

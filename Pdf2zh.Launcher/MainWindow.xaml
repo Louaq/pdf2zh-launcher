@@ -83,10 +83,11 @@
                                 BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
                             <ScrollViewer x:Name="LogScrollViewer" HorizontalScrollMode="Disabled"
                                           HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
-                                          ZoomMode="Disabled" ViewChanged="OnLogScrollViewChanged">
+                                          ZoomMode="Disabled" ViewChanged="OnLogScrollViewChanged"
+                                          SizeChanged="OnLogSizeChanged">
                                 <TextBlock x:Name="LogText" Margin="11,6" IsTextSelectionEnabled="True"
                                            FontFamily="Consolas" FontSize="13"
-                                           TextWrapping="Wrap" />
+                                           TextWrapping="Wrap" SizeChanged="OnLogSizeChanged" />
                             </ScrollViewer>
                         </Border>
                     </Grid>
